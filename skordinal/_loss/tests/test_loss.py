@@ -11,9 +11,9 @@ from skordinal._loss import AllThresholdLoss, ImmediateThresholdLoss
 from skordinal._loss.tests.test_margin import FORMULAS
 from skordinal.linear_model import LogisticAT, LogisticIT
 from skordinal.utils.extmath import (
-    params_to_thresholds,
-    thresholds_grad,
-    thresholds_to_params,
+    _params_to_thresholds,
+    _thresholds_grad,
+    _thresholds_to_params,
 )
 
 LOSSES = [
@@ -46,21 +46,21 @@ def optimal_thresholds(loss, y, sample_weight, n_classes):
     f = np.zeros(len(y))
 
     def objective(params):
-        theta = params_to_thresholds(params)
+        theta = _params_to_thresholds(params)
         value, _, grad = loss.loss_gradient(y, f, theta, sample_weight)
-        return value.sum(), thresholds_grad(params, grad)
+        return value.sum(), _thresholds_grad(params, grad)
 
     results = [
         scipy.optimize.minimize(
             objective,
-            thresholds_to_params(np.linspace(low, high, n_classes - 1)),
+            _thresholds_to_params(np.linspace(low, high, n_classes - 1)),
             jac=True,
             method="L-BFGS-B",
             options={"ftol": 0.0, "gtol": 1e-12, "maxiter": 10_000},
         )
         for low, high in [(-2.0, 2.0), (0.5, 1.5), (-1.0, 0.0)]
     ]
-    return params_to_thresholds(min(results, key=lambda result: result.fun).x)
+    return _params_to_thresholds(min(results, key=lambda result: result.fun).x)
 
 
 def naive_pav(num, den, optimal_threshold):
@@ -248,11 +248,11 @@ def test_logistic_estimators(estimator_cls, loss_cls, n_classes, weighted):
         n_classes,
     )
     value, grad_f, grad_t = loss_cls("logistic").loss_gradient(
-        y, X @ coef, params_to_thresholds(t), weight
+        y, X @ coef, _params_to_thresholds(t), weight
     )
     J = value.sum() / n + alpha / (2 * n) * (coef @ coef)
     grad_coef = X.T @ grad_f / n + alpha / n * coef
-    grad = np.concatenate([grad_coef, thresholds_grad(t, grad_t / n)])
+    grad = np.concatenate([grad_coef, _thresholds_grad(t, grad_t / n)])
 
     assert_allclose(J, J_ref, rtol=1e-12)
     assert_allclose(grad, grad_ref, rtol=1e-12, atol=1e-14)

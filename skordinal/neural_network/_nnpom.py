@@ -14,10 +14,10 @@ from sklearn.utils._param_validation import Interval
 from sklearn.utils.validation import check_is_fitted, validate_data
 
 from skordinal.utils.extmath import (
+    _params_to_thresholds,
+    _thresholds_grad,
     cumproba_to_proba,
-    params_to_thresholds,
     repair_cumproba,
-    thresholds_grad,
 )
 from skordinal.utils.optimize import _check_optimize_result
 from skordinal.utils.validation import check_ordinal_targets
@@ -220,7 +220,7 @@ class NNPOM(ClassifierMixin, BaseEstimator):
 
         self.theta1_ = theta1
         self.theta2_ = theta2
-        self.thresholds_ = params_to_thresholds(thresholds_param.ravel())
+        self.thresholds_ = _params_to_thresholds(thresholds_param.ravel())
 
         # Scikit-learn compatibility
         self.n_layers_ = 3
@@ -497,7 +497,7 @@ class NNPOM(ClassifierMixin, BaseEstimator):
         )
 
         # Convert thresholds
-        thresholds = params_to_thresholds(thresholds_param.ravel()).reshape(
+        thresholds = _params_to_thresholds(thresholds_param.ravel()).reshape(
             1, n_classes - 1
         )
 
@@ -565,7 +565,7 @@ class NNPOM(ClassifierMixin, BaseEstimator):
         raw_threshold_grad = (
             (error_der[:, : n_classes - 1] - error_der[:, 1:n_classes]) * f_gradients
         ).sum(axis=0) / n_samples
-        threshold_grad = thresholds_grad(
+        threshold_grad = _thresholds_grad(
             thresholds_param.ravel(), raw_threshold_grad
         ).reshape(-1, 1)
 

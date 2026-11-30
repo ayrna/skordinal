@@ -6,49 +6,11 @@ from sklearn.utils import check_array
 from sklearn.utils.extmath import softmax
 
 
-def params_to_thresholds(params):
-    """Map unconstrained threshold parameters to ordered thresholds.
-
-    Applies the cumsum-of-squares transform:
-
-        b[0] = params[0]
-        b[k] = params[0] + sum_{j=1..k} params[j]^2   for k >= 1
-
-    This guarantees ``b[0] <= b[1] <= ... <= b[K-2]`` for any unconstrained
-    ``params``, enabling gradient-based optimisation without explicit
-    ordering constraints.
-
-    Parameters
-    ----------
-    params : ndarray of shape (K-1,)
-        Unconstrained parameter vector. The first element is free; the
-        remaining elements are squared to form non-negative increments.
-
-    Returns
-    -------
-    b : ndarray of shape (K-1,)
-        Non-decreasing threshold vector.
-
-    Raises
-    ------
-    ValueError
-        If ``params`` is empty.
-
-    Notes
-    -----
-    A zero entry in ``params[1:]`` ties two thresholds and is also a
-    stationary point of any pulled-back gradient, since the
-    ``2 * params[j]`` chain-rule factor in ``thresholds_grad`` vanishes
-    there. Gradient-based optimisers therefore cannot separate
-    thresholds initialised exactly tied; initialise with strictly
-    increasing thresholds instead.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from skordinal.utils.extmath import params_to_thresholds
-    >>> params_to_thresholds(np.array([1.0, 2.0, -3.0]))
-    array([ 1.,  5., 14.])
+def _params_to_thresholds(params):
+    """Map unconstrained parameters to non-decreasing thresholds.
+    The thresholds are ``b[k] = params[0] + sum_{j=1..k} params[j]^2``, so that an
+    optimizer needs no order constraints. A zero ``params[j]`` has zero gradient, so
+    tied thresholds stay tied.
     """
     params = np.asarray(params, dtype=float).ravel()
     if params.size == 0:
@@ -60,47 +22,8 @@ def params_to_thresholds(params):
     return np.cumsum(t_sq)
 
 
-def thresholds_to_params(thresholds):
-    """Invert ``params_to_thresholds`` to recover unconstrained parameters.
-
-    Returns ``params`` such that
-    ``params_to_thresholds(params) == thresholds`` (up to floating-point
-    error) for an ordered ``thresholds``.
-
-    Parameters
-    ----------
-    thresholds : ndarray of shape (K-1,)
-        Ordered threshold values.
-
-    Returns
-    -------
-    params : ndarray of shape (K-1,)
-        Unconstrained parameter vector. ``params[0] = thresholds[0]`` and
-        ``params[j] = sqrt(max(thresholds[j] - thresholds[j-1], 0))`` for
-        ``j >= 1``.
-
-    Raises
-    ------
-    ValueError
-        If ``thresholds`` is empty.
-
-    Notes
-    -----
-    Tied input thresholds produce an exactly-zero ``params`` entry,
-    which is a stationary point of the pulled-back gradient; see the
-    ``Notes`` section of ``params_to_thresholds``.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from skordinal.utils.extmath import (
-    ...     thresholds_to_params, params_to_thresholds
-    ... )
-    >>> b = np.array([1., 5., 14.])
-    >>> t = thresholds_to_params(b)
-    >>> np.allclose(params_to_thresholds(t), b)
-    True
-    """
+def _thresholds_to_params(thresholds):
+    """Invert ``_params_to_thresholds``, flooring the gaps of ``thresholds`` at zero."""
     thresholds = np.asarray(thresholds, dtype=float).ravel()
     if thresholds.size == 0:
         raise ValueError("thresholds must contain at least one element.")
@@ -112,53 +35,8 @@ def thresholds_to_params(thresholds):
     return params
 
 
-def thresholds_grad(params, grad_thresholds):
-    """Push a threshold-space gradient back through the parameter map.
-
-    Applies the chain rule through the cumsum-of-squares transform used
-    by ``params_to_thresholds``: given the gradient of a loss with
-    respect to the ordered thresholds, returns the gradient with respect
-    to the unconstrained parameters.
-
-    Parameters
-    ----------
-    params : ndarray of shape (K-1,)
-        Unconstrained parameter vector, as passed to
-        ``params_to_thresholds``.
-
-    grad_thresholds : ndarray of shape (K-1,)
-        Gradient of the loss with respect to the ordered thresholds
-        ``b = params_to_thresholds(params)``.
-
-    Returns
-    -------
-    grad_params : ndarray of shape (K-1,)
-        Gradient of the loss with respect to ``params``.
-
-    Raises
-    ------
-    ValueError
-        If ``params`` is empty, or if ``grad_thresholds`` does not have
-        the same number of elements as ``params``.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from skordinal.utils.extmath import (
-    ...     thresholds_grad, params_to_thresholds
-    ... )
-    >>> t = np.array([1.0, 2.0, -3.0])
-    >>> grad_b = np.array([1.0, 0.5, -2.0])
-    >>> analytic = thresholds_grad(t, grad_b)
-    >>> eps = 1e-6
-    >>> numeric = np.array([
-    ...     (grad_b @ params_to_thresholds(t + eps * e)
-    ...      - grad_b @ params_to_thresholds(t - eps * e)) / (2 * eps)
-    ...     for e in np.eye(t.size)
-    ... ])
-    >>> np.allclose(analytic, numeric, atol=1e-4)
-    True
-    """
+def _thresholds_grad(params, grad_thresholds):
+    """Pull a threshold gradient back to the parameters of ``_params_to_thresholds``."""
     params = np.asarray(params, dtype=float).ravel()
     if params.size == 0:
         raise ValueError("params must contain at least one element.")
@@ -465,41 +343,11 @@ def normalize_proba_rows(scores, *, floor=np.finfo(np.float64).tiny):
     return scores
 
 
-def losses_to_proba(losses):
-    """Convert a per-class loss matrix to row-normalised probabilities.
-
-    Each row is first inverted (so that smaller losses become larger
-    scores), then passed through ``sklearn.utils.extmath.softmax``.
-    Infinite losses are accepted, mapping to a zero score for that
-    class. The mapping is a heuristic kept for backward compatibility:
-    its argmax always matches the loss argmin, but the probabilities are
-    scale-sensitive — saturating toward the uniform distribution for
-    losses much larger than 1 — and should not be read as calibrated.
-
-    Parameters
-    ----------
-    losses : ndarray of shape (n_samples, n_classes), dtype float
-        Per-class non-negative loss values.
-
-    Returns
-    -------
-    proba : ndarray of shape (n_samples, n_classes), dtype float64
-        Row-normalised probability matrix. Each row is non-negative and
-        sums to 1.0 up to floating-point rounding.
-
-    Raises
-    ------
-    ValueError
-        If ``losses`` contains any negative value or NaN.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from skordinal.utils.extmath import losses_to_proba
-    >>> L = np.array([[0.1, 0.2, 0.3], [0.3, 0.2, 0.1]])
-    >>> np.round(losses_to_proba(L), 4)
-    array([[0.9921, 0.0067, 0.0013],
-           [0.0013, 0.0067, 0.9921]])
+def _losses_to_proba(losses):
+    """Return the softmax of the reciprocals of each row of ``losses``.
+    Its argmax is the argmin of the losses up to ties that rounding creates. The
+    probabilities depend on the scale of the losses and are not calibrated. Raises
+    ``ValueError`` on a negative or NaN loss.
     """
     losses = np.asarray(losses, dtype=np.float64)
     if not (losses >= 0.0).all():

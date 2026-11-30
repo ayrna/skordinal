@@ -272,7 +272,7 @@ class _BaseThresholdLoss(BaseLoss):
         Each threshold is ``margin.optimal_threshold`` of the log-ratio of the
         class masses on its two sides, ordered with pool adjacent violators.
         Pooled thresholds are tied, and a tie is a zero parameter with zero
-        gradient in ``params_to_thresholds``, which no solver moves, so a
+        gradient in ``_params_to_thresholds``, which no solver moves, so a
         consumer with that parametrisation separates the ties before it starts.
         """
         counts = np.bincount(y_true, sample_weight, n_classes).astype(np.float64)

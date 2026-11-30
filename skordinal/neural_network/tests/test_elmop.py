@@ -8,7 +8,7 @@ import pytest
 from sklearn.exceptions import NotFittedError
 
 from skordinal.neural_network import ELMOP
-from skordinal.utils.extmath import losses_to_proba
+from skordinal.utils.extmath import _losses_to_proba
 
 
 @pytest.fixture
@@ -257,7 +257,7 @@ def test_elmop_decoding_matches_exponential_code_loss(n_classes, activation):
     np.testing.assert_array_equal(
         clf.predict(X_test), clf.classes_[expected.argmin(axis=1)]
     )
-    np.testing.assert_allclose(clf.predict_proba(X_test), losses_to_proba(expected))
+    np.testing.assert_allclose(clf.predict_proba(X_test), _losses_to_proba(expected))
 
 
 def test_elmop_decoding_preserves_lower_class_ties():

@@ -7,24 +7,24 @@ import pytest
 from numpy.testing import assert_allclose, assert_array_equal
 
 from skordinal.utils.extmath import (
+    _losses_to_proba,
+    _params_to_thresholds,
+    _thresholds_grad,
+    _thresholds_to_params,
     cumproba_to_proba,
-    losses_to_proba,
     normalize_proba_rows,
-    params_to_thresholds,
     proba_to_cumproba,
     repair_cumproba,
-    thresholds_grad,
-    thresholds_to_params,
 )
 
 _EXTMATH_HELPERS = [
-    params_to_thresholds,
-    thresholds_to_params,
-    thresholds_grad,
+    _params_to_thresholds,
+    _thresholds_to_params,
+    _thresholds_grad,
     proba_to_cumproba,
     cumproba_to_proba,
     repair_cumproba,
-    losses_to_proba,
+    _losses_to_proba,
     normalize_proba_rows,
 ]
 _EXTMATH_NAMES = [f.__name__ for f in _EXTMATH_HELPERS]
@@ -46,33 +46,33 @@ def test_api_cumproba_to_proba_default_repair():
 
 
 def test_p2t_known_values():
-    """params_to_thresholds produces the expected non-decreasing vector."""
+    """_params_to_thresholds produces the expected non-decreasing vector."""
     t = np.array([1.0, 2.0, -3.0])
-    result = params_to_thresholds(t)
+    result = _params_to_thresholds(t)
     # b[0] = 1.0; b[1] = 1.0 + 4.0 = 5.0; b[2] = 5.0 + 9.0 = 14.0
     assert_allclose(result, [1.0, 5.0, 14.0], atol=1e-12)
 
 
 def test_p2t_output_is_non_decreasing():
-    """Output of params_to_thresholds is always non-decreasing."""
+    """Output of _params_to_thresholds is always non-decreasing."""
     rng = np.random.default_rng(0)
     for _ in range(20):
         t = rng.standard_normal(5)
-        b = params_to_thresholds(t)
+        b = _params_to_thresholds(t)
         assert np.all(np.diff(b) >= 0.0)
 
 
 def test_p2t_single_element():
     """Single-element parameter passes through unchanged."""
-    result = params_to_thresholds(np.array([3.0]))
+    result = _params_to_thresholds(np.array([3.0]))
     assert_allclose(result, [3.0], atol=1e-12)
 
 
 def test_t2p_round_trip():
-    """params_to_thresholds(thresholds_to_params(b)) == b for ordered b."""
+    """_params_to_thresholds(_thresholds_to_params(b)) == b for ordered b."""
     b = np.array([1.0, 5.0, 14.0])
-    t = thresholds_to_params(b)
-    assert_allclose(params_to_thresholds(t), b, atol=1e-10)
+    t = _thresholds_to_params(b)
+    assert_allclose(_params_to_thresholds(t), b, atol=1e-10)
 
 
 @pytest.mark.parametrize(
@@ -86,18 +86,18 @@ def test_t2p_round_trip():
 )
 def test_t2p_round_trip_parametrised(b):
     """Round-trip holds for various ordered threshold vectors."""
-    t = thresholds_to_params(b)
-    assert_allclose(params_to_thresholds(t), b, atol=1e-10)
+    t = _thresholds_to_params(b)
+    assert_allclose(_params_to_thresholds(t), b, atol=1e-10)
 
 
 @pytest.mark.parametrize(
     "call",
     [
-        lambda: params_to_thresholds(np.array([])),
-        lambda: thresholds_to_params(np.array([])),
-        lambda: thresholds_grad(np.array([]), np.array([])),
+        lambda: _params_to_thresholds(np.array([])),
+        lambda: _thresholds_to_params(np.array([])),
+        lambda: _thresholds_grad(np.array([]), np.array([])),
     ],
-    ids=["params_to_thresholds", "thresholds_to_params", "thresholds_grad"],
+    ids=["_params_to_thresholds", "_thresholds_to_params", "_thresholds_grad"],
 )
 def test_threshold_functions_empty_input_raises(call):
     """Each threshold helper rejects an empty input vector."""
@@ -107,33 +107,33 @@ def test_threshold_functions_empty_input_raises(call):
 
 @pytest.mark.parametrize("seed", [0, 1, 2])
 def test_thresholds_grad_matches_finite_difference(seed):
-    """thresholds_grad matches a central-difference gradient check."""
+    """_thresholds_grad matches a central-difference gradient check."""
     rng = np.random.default_rng(seed)
     t = rng.standard_normal(5)
     grad_b = rng.standard_normal(5)
     eps = 1e-6
-    grad_t = thresholds_grad(t, grad_b)
+    grad_t = _thresholds_grad(t, grad_b)
     grad_t_fd = np.empty_like(t)
     for i in range(len(t)):
         t_plus, t_minus = t.copy(), t.copy()
         t_plus[i] += eps
         t_minus[i] -= eps
-        loss_plus = grad_b @ params_to_thresholds(t_plus)
-        loss_minus = grad_b @ params_to_thresholds(t_minus)
+        loss_plus = grad_b @ _params_to_thresholds(t_plus)
+        loss_minus = grad_b @ _params_to_thresholds(t_minus)
         grad_t_fd[i] = (loss_plus - loss_minus) / (2 * eps)
     assert_allclose(grad_t, grad_t_fd, atol=1e-5)
 
 
 def test_thresholds_grad_single_element():
     """A single-parameter gradient passes through unchanged."""
-    grad_params = thresholds_grad(np.array([3.0]), np.array([5.0]))
+    grad_params = _thresholds_grad(np.array([3.0]), np.array([5.0]))
     assert_allclose(grad_params, [5.0], atol=1e-12)
 
 
 def test_thresholds_grad_shape_mismatch_raises():
     """A grad_thresholds size differing from params size raises ValueError."""
     with pytest.raises(ValueError, match=r"must have the same shape"):
-        thresholds_grad(np.array([1.0, 2.0, 3.0]), np.array([1.0, 2.0]))
+        _thresholds_grad(np.array([1.0, 2.0, 3.0]), np.array([1.0, 2.0]))
 
 
 def test_thresholds_grad_ravels_2d_input():
@@ -141,7 +141,7 @@ def test_thresholds_grad_ravels_2d_input():
     t = np.array([1.0, 2.0, -3.0])
     grad_b_1d = np.array([1.0, 0.5, -2.0])
     grad_b_2d = grad_b_1d.reshape(3, 1)
-    assert_allclose(thresholds_grad(t, grad_b_2d), thresholds_grad(t, grad_b_1d))
+    assert_allclose(_thresholds_grad(t, grad_b_2d), _thresholds_grad(t, grad_b_1d))
 
 
 def test_repair_cumproba_already_monotone_unchanged():
@@ -375,41 +375,41 @@ def test_p2c_does_not_mutate_input_array():
 
 
 def test_l2p_known_values():
-    """losses_to_proba produces expected probabilities for a known input."""
+    """_losses_to_proba produces expected probabilities for a known input."""
     L = np.array([[0.1, 0.2, 0.3], [0.3, 0.2, 0.1]])
-    result = losses_to_proba(L)
+    result = _losses_to_proba(L)
     assert_allclose(
         result, [[0.9921, 0.0067, 0.0013], [0.0013, 0.0067, 0.9921]], atol=1e-4
     )
 
 
 def test_l2p_rows_sum_to_one():
-    """Every row of losses_to_proba output sums to 1.0."""
+    """Every row of _losses_to_proba output sums to 1.0."""
     rng = np.random.default_rng(5)
     L = rng.uniform(0, 2, size=(30, 5))
-    result = losses_to_proba(L)
+    result = _losses_to_proba(L)
     assert_allclose(result.sum(axis=1), np.ones(30), atol=1e-12)
 
 
 def test_l2p_all_entries_non_negative():
-    """All entries of losses_to_proba output are >= 0."""
+    """All entries of _losses_to_proba output are >= 0."""
     rng = np.random.default_rng(6)
     L = rng.uniform(0, 5, size=(20, 4))
-    result = losses_to_proba(L)
+    result = _losses_to_proba(L)
     assert np.all(result >= 0.0)
 
 
 def test_l2p_minimum_loss_gets_maximum_probability():
     """The class with the minimum loss receives the highest probability."""
     L = np.array([[0.01, 1.0, 2.0]])
-    result = losses_to_proba(L)
+    result = _losses_to_proba(L)
     assert result[0, 0] == result[0].max()
 
 
 def test_l2p_symmetric_input_gives_symmetric_output():
     """Equal losses produce equal probabilities across classes."""
     L = np.array([[1.0, 1.0, 1.0]])
-    result = losses_to_proba(L)
+    result = _losses_to_proba(L)
     assert_allclose(result[0], [1 / 3, 1 / 3, 1 / 3], atol=1e-12)
 
 
@@ -421,7 +421,7 @@ def test_l2p_symmetric_input_gives_symmetric_output():
 def test_l2p_negative_or_nan_loss_raises(L):
     """A negative or NaN loss entry raises ValueError."""
     with pytest.raises(ValueError, match=r"losses must be non-negative"):
-        losses_to_proba(L)
+        _losses_to_proba(L)
 
 
 def test_npr_rows_sum_to_one():
