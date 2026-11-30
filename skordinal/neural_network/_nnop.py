@@ -13,8 +13,8 @@ from sklearn.utils import check_random_state
 from sklearn.utils._param_validation import Interval
 from sklearn.utils.validation import check_is_fitted, validate_data
 
-from skordinal.utils._optimize import _check_optimize_result
 from skordinal.utils.extmath import cumproba_to_proba, repair_cumproba
+from skordinal.utils.optimize import _check_optimize_result
 from skordinal.utils.validation import check_ordinal_targets
 
 
