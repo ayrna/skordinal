@@ -90,21 +90,6 @@ def test_t2p_round_trip_parametrised(b):
     assert_allclose(_params_to_thresholds(t), b, atol=1e-10)
 
 
-@pytest.mark.parametrize(
-    "call",
-    [
-        lambda: _params_to_thresholds(np.array([])),
-        lambda: _thresholds_to_params(np.array([])),
-        lambda: _thresholds_grad(np.array([]), np.array([])),
-    ],
-    ids=["_params_to_thresholds", "_thresholds_to_params", "_thresholds_grad"],
-)
-def test_threshold_functions_empty_input_raises(call):
-    """Each threshold helper rejects an empty input vector."""
-    with pytest.raises(ValueError, match=r"must contain at least one element"):
-        call()
-
-
 @pytest.mark.parametrize("seed", [0, 1, 2])
 def test_thresholds_grad_matches_finite_difference(seed):
     """_thresholds_grad matches a central-difference gradient check."""
@@ -128,20 +113,6 @@ def test_thresholds_grad_single_element():
     """A single-parameter gradient passes through unchanged."""
     grad_params = _thresholds_grad(np.array([3.0]), np.array([5.0]))
     assert_allclose(grad_params, [5.0], atol=1e-12)
-
-
-def test_thresholds_grad_shape_mismatch_raises():
-    """A grad_thresholds size differing from params size raises ValueError."""
-    with pytest.raises(ValueError, match=r"must have the same shape"):
-        _thresholds_grad(np.array([1.0, 2.0, 3.0]), np.array([1.0, 2.0]))
-
-
-def test_thresholds_grad_ravels_2d_input():
-    """A 2-D grad_thresholds is ravelled to match its 1-D counterpart."""
-    t = np.array([1.0, 2.0, -3.0])
-    grad_b_1d = np.array([1.0, 0.5, -2.0])
-    grad_b_2d = grad_b_1d.reshape(3, 1)
-    assert_allclose(_thresholds_grad(t, grad_b_2d), _thresholds_grad(t, grad_b_1d))
 
 
 def test_repair_cumproba_already_monotone_unchanged():

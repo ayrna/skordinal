@@ -12,50 +12,24 @@ def _params_to_thresholds(params):
     optimizer needs no order constraints. A zero ``params[j]`` has zero gradient, so
     tied thresholds stay tied.
     """
-    params = np.asarray(params, dtype=float).ravel()
-    if params.size == 0:
-        raise ValueError("params must contain at least one element.")
-
-    t_sq = np.empty_like(params)
-    t_sq[0] = params[0]
-    t_sq[1:] = params[1:] ** 2
-    return np.cumsum(t_sq)
+    squares = np.square(params)
+    squares[0] = params[0]
+    return np.cumsum(squares)
 
 
 def _thresholds_to_params(thresholds):
     """Invert ``_params_to_thresholds``, flooring the gaps of ``thresholds`` at zero."""
-    thresholds = np.asarray(thresholds, dtype=float).ravel()
-    if thresholds.size == 0:
-        raise ValueError("thresholds must contain at least one element.")
-
     params = np.empty_like(thresholds)
     params[0] = thresholds[0]
-    if params.size > 1:
-        params[1:] = np.sqrt(np.maximum(np.diff(thresholds), 0.0))
+    params[1:] = np.sqrt(np.maximum(np.diff(thresholds), 0.0))
     return params
 
 
 def _thresholds_grad(params, grad_thresholds):
     """Pull a threshold gradient back to the parameters of ``_params_to_thresholds``."""
-    params = np.asarray(params, dtype=float).ravel()
-    if params.size == 0:
-        raise ValueError("params must contain at least one element.")
-
-    grad_thresholds = np.asarray(grad_thresholds, dtype=float).ravel()
-    if grad_thresholds.size != params.size:
-        raise ValueError(
-            "params and grad_thresholds must have the same shape "
-            "(number of elements), got sizes "
-            f"{params.size} and {grad_thresholds.size}."
-        )
-
-    n_params = params.size
-    grad_params = np.empty(n_params)
-    # Take suffix sums via a reversed cumsum, then restore the order
-    cumsum_grad = np.cumsum(grad_thresholds[::-1])[::-1]
-    grad_params[0] = cumsum_grad[0]
-    if n_params > 1:
-        grad_params[1:] = 2.0 * params[1:] * cumsum_grad[1:]
+    suffix_sums = np.cumsum(grad_thresholds[::-1])[::-1]
+    grad_params = 2.0 * params * suffix_sums
+    grad_params[0] = suffix_sums[0]
     return grad_params
 
 
