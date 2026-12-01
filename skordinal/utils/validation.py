@@ -169,7 +169,9 @@ def check_ordinal_targets(
 
     # Require two classes
     if classes.size < 2:
-        raise ValueError("y must contain at least 2 unique classes, got 1 class.")
+        raise ValueError(
+            "The number of classes has to be greater than one; got 1 class"
+        )
     return classes, y_encoded.astype(np.intp, copy=False)
 
 

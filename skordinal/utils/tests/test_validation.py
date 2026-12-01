@@ -129,7 +129,7 @@ def test_check_ordinal_targets_drops_absent_classes(y, classes):
         pytest.param(None, None, "requires y to be passed", id="none"),
         pytest.param([], None, "minimum of 1 is required", id="empty"),
         pytest.param([[1, 2], [3, 4]], None, "y should be a 1d array", id="2d"),
-        pytest.param([1, 1, 1], None, r"2 unique classes, got 1 class\.$", id="one"),
+        pytest.param([1, 1, 1], None, r"greater than one; got 1 class$", id="one"),
         pytest.param([np.nan, 1.0, 2.0], None, "contains NaN", id="nan"),
         pytest.param(
             ["a", "b"],

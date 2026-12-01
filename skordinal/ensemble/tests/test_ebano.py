@@ -455,7 +455,7 @@ def test_fit_rejects_single_class_targets(ordinal_data):
     X, _ = ordinal_data
     model = EBANO(_estimators(), n_iter=2, cv=2)
 
-    with pytest.raises(ValueError, match="at least 2 unique classes"):
+    with pytest.raises(ValueError, match="has to be greater than one"):
         model.fit(X, np.zeros(len(X), dtype=int))
 
 
