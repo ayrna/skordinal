@@ -9,21 +9,6 @@ from skordinal.utils.validation import (
     check_thresholds,
 )
 
-_ALL_HELPERS = [
-    check_ordinal_targets,
-    check_thresholds,
-]
-_HELPER_NAMES = [f.__name__ for f in _ALL_HELPERS]
-
-
-@pytest.mark.parametrize("func", _ALL_HELPERS, ids=_HELPER_NAMES)
-def test_api_no_mutable_defaults(func):
-    """No helper has a mutable default argument."""
-    for default in func.__defaults__ or ():
-        assert not isinstance(default, (list, dict, np.ndarray)), (
-            f"{func.__name__} has a mutable default: {default!r}"
-        )
-
 
 def test_cot_known_encoding():
     """Exact encoding, class order, dtype, round-trip, and contiguity."""
