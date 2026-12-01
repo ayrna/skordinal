@@ -74,30 +74,36 @@ def test_cot_invalid_input_raises(y, match):
 @pytest.mark.parametrize(
     "thresholds",
     [
-        [-1.0, 0.0, 1.0, 2.0],
-        [0.0],
-        [0.0, np.nextafter(0.0, 1.0)],
+        pytest.param([-1.0, 0.0, 1.0, 2.0], id="generic"),
+        pytest.param([0.0], id="one_threshold"),
+        pytest.param([0.0, np.nextafter(0.0, 1.0)], id="smallest_gap"),
+        pytest.param([0.0, 0.0, 1.0], id="equal"),
+        pytest.param(
+            [-np.finfo(np.float64).max, np.finfo(np.float64).max], id="extremes"
+        ),
     ],
-    ids=["generic", "binary-edge", "smallest-gap"],
 )
-def test_ct_valid_returns_none(thresholds):
-    """Valid threshold vectors return None."""
+def test_check_thresholds_accepts(thresholds):
+    """Finite non-decreasing thresholds pass silently, the largest floats included."""
     assert check_thresholds(thresholds) is None
 
 
 @pytest.mark.parametrize(
     "thresholds, match",
     [
-        ([0.0, 0.0, 1.0], r"strictly increasing"),
-        ([1.0, 0.0], r"strictly increasing"),
-        ([0.0, np.inf], r"finite"),
-        ([np.nan, 1.0], r"finite"),
-        ([], r"length >= 1"),
-        ([[0.0, 1.0]], r"1D array"),
+        pytest.param([1.0, 0.0], "non-decreasing", id="decreasing"),
+        pytest.param(
+            [np.finfo(np.float64).max, -np.finfo(np.float64).max],
+            "non-decreasing",
+            id="extremes",
+        ),
+        pytest.param([0.0, np.inf], "finite", id="inf"),
+        pytest.param([np.nan, 1.0], "finite", id="nan"),
+        pytest.param([], r"length >= 1", id="empty"),
+        pytest.param([[0.0, 1.0]], "1-D array", id="2d"),
     ],
-    ids=["equal", "decreasing", "inf", "nan", "empty", "2d"],
 )
-def test_ct_invalid_raises(thresholds, match):
+def test_check_thresholds_rejects(thresholds, match):
     """Each invalid threshold vector raises ValueError with a specific message."""
     with pytest.raises(ValueError, match=match):
         check_thresholds(thresholds)

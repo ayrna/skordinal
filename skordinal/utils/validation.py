@@ -80,47 +80,40 @@ def check_ordinal_targets(
 
 
 def check_thresholds(thresholds: ArrayLike) -> None:
-    """Check that thresholds are strictly increasing and finite.
+    """Check that a threshold vector is finite and non-decreasing.
 
-    A valid threshold vector must be 1-D, contain only finite values,
-    have at least one entry, and have strictly positive consecutive
-    differences.
+    Equal thresholds are valid.
 
     Parameters
     ----------
     thresholds : array-like of shape (n_classes - 1,)
-        Threshold values defining the boundaries between ordinal classes.
-        Must be strictly increasing. Length must be at least 1, i.e.
-        ``n_classes >= 2``. Length 1 (binary case) trivially satisfies
-        the monotonicity check.
+        Thresholds between consecutive classes.
 
     Raises
     ------
     ValueError
-        If ``thresholds`` is not 1-D, is empty, contains non-finite
-        values, or is not strictly increasing.
+        If ``thresholds`` is not 1-D, is empty, holds a non-finite value or
+        decreases.
 
     Examples
     --------
     >>> import numpy as np
     >>> from skordinal.utils.validation import check_thresholds
-    >>> check_thresholds(np.array([-1.0, 0.0, 1.0]))  # returns None
+    >>> check_thresholds(np.array([-1.0, 0.0, 1.0]))
     """
+    # Reject a vector that is not 1-D, is empty or holds a non-finite value
     thresholds = np.asarray(thresholds, dtype=float)
-
     if thresholds.ndim != 1:
         raise ValueError(
-            f"thresholds must be a 1D array, got shape {thresholds.shape}."
+            f"thresholds must be a 1-D array; got shape {thresholds.shape}."
         )
-
     if thresholds.size < 1:
-        raise ValueError("thresholds must have length >= 1, got 0.")
-
+        raise ValueError("thresholds must have length >= 1; got 0.")
     if not np.isfinite(thresholds).all():
-        raise ValueError("thresholds must be finite, got non-finite values.")
+        raise ValueError(f"thresholds must be finite; got {thresholds.tolist()}.")
 
-    diffs = np.diff(thresholds)
-    if (diffs <= 0).any():
+    # Compare neighbors, since np.diff overflows between extreme values
+    if (thresholds[1:] < thresholds[:-1]).any():
         raise ValueError(
-            f"thresholds must be strictly increasing, got differences {diffs!r}."
+            f"thresholds must be non-decreasing; got {thresholds.tolist()}."
         )
