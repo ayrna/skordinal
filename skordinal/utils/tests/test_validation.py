@@ -134,13 +134,13 @@ def test_check_ordinal_targets_drops_absent_classes(y, classes):
         pytest.param(
             ["a", "b"],
             None,
-            r"must be numeric unless .* got \['a', 'b'\]\.$",
+            r"must be numeric or an ordered .* got \['a', 'b'\]\.$",
             id="strings",
         ),
         pytest.param(
             pd.Categorical(["a", "b"]),
             None,
-            r"must be numeric unless .* got \['a', 'b'\]\.$",
+            r"must be numeric or an ordered .* got \['a', 'b'\]\.$",
             id="unordered_categorical",
         ),
         pytest.param(

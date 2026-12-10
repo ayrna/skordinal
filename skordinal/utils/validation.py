@@ -156,8 +156,8 @@ def check_ordinal_targets(
         check_classification_targets(y)
         if not numeric:
             raise ValueError(
-                "y must be numeric unless classes is given or y is an ordered "
-                f"pandas.Categorical; got {np.unique(y).tolist()}."
+                "y must be numeric or an ordered pandas.Categorical to determine "
+                f"the ordinal order; got {np.unique(y).tolist()}."
             )
         classes, y_encoded = np.unique(y, return_inverse=True)
     else:
