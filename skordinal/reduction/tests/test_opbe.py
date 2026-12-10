@@ -40,19 +40,6 @@ def y():
     return np.array([0, 0, 0, 1, 1, 1, 2, 2, 2])
 
 
-@pytest.fixture
-def ordinal_data():
-    """Create a synthetic 3-class ordinal dataset for behavioural tests."""
-    return make_ordinal_classification(
-        n_samples=90,
-        n_features=4,
-        n_classes=3,
-        n_informative=4,
-        noise=0.1,
-        random_state=0,
-    )
-
-
 def test_opbe_predict_matches_expected():
     """predict recovers the labels of a separable toy problem."""
     X = np.array([[0.0], [1.0], [2.0], [8.0], [9.0], [10.0], [16.0], [17.0], [18.0]])

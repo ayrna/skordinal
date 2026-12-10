@@ -37,19 +37,6 @@ def y():
     return np.array([0, 0, 0, 1, 1, 1, 2, 2, 2])
 
 
-@pytest.fixture
-def ordinal_data():
-    """Create a synthetic ordinal dataset for behavioural tests."""
-    return make_ordinal_classification(
-        n_samples=90,
-        n_features=4,
-        n_classes=3,
-        n_informative=4,
-        noise=0.1,
-        random_state=0,
-    )
-
-
 @pytest.mark.parametrize(
     "param_name, invalid_value",
     [
