@@ -360,6 +360,8 @@ class LoglogLink(BaseLink):
 class CauchitLink(BaseLink):
     """The cauchit link function g(x)=tan(pi*(x-1/2)).
 
+    The link is ``-1 / tan(pi * x)`` below 1/4 and ``1 / tan(pi * (1 - x))``
+    above 3/4, where ``x - 1/2`` loses the digits of ``x`` or of ``1 - x``.
     ``F(t) = arctan2(1, -t) / pi`` keeps its relative precision in the lower
     tail, where ``1/2 + arctan(t) / pi`` cancels, and ``log F`` goes through
     ``log1p`` in the upper one. ``1 + t^2`` enters as two factors
@@ -375,7 +377,11 @@ class CauchitLink(BaseLink):
         return self
 
     def link(self, y_pred: np.ndarray) -> np.ndarray:
-        return np.tan(np.pi * (y_pred - 0.5))
+        # Take the cotangent of the distance to the nearer end in the outer quarters
+        near = np.minimum(y_pred, 1.0 - y_pred)
+        with np.errstate(divide="ignore", over="ignore"):
+            tail = np.copysign(1.0 / np.tan(np.pi * near), y_pred - 0.5)
+        return np.where(near < 0.25, tail, np.tan(np.pi * (y_pred - 0.5)))
 
     def inverse(self, raw_prediction: np.ndarray) -> np.ndarray:
         return np.arctan2(1.0, -raw_prediction) / np.pi

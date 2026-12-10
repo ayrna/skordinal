@@ -129,6 +129,17 @@ def test_link_inverse_identity(name):
             np.finfo(float).max,
             id="probit_rate_largest_double",
         ),
+        pytest.param("cauchit", "link", 1e-310, -np.inf, id="cauchit_subnormal"),
+        pytest.param(
+            "cauchit", "link", 1e-10, -1.0 / (np.pi * 1e-10), id="cauchit_near_0"
+        ),
+        pytest.param(
+            "cauchit",
+            "link",
+            1.0 - 2.0**-40,
+            1.0 / (np.pi * 2.0**-40),
+            id="cauchit_near_1",
+        ),
     ],
 )
 def test_link_tail_asymptote(name, method, x, asymptote):
