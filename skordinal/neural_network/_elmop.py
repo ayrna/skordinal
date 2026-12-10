@@ -9,7 +9,7 @@ from sklearn.utils import check_random_state
 from sklearn.utils._param_validation import Interval, StrOptions
 from sklearn.utils.validation import check_is_fitted, validate_data
 
-from skordinal.utils.extmath import losses_to_proba, proba_to_cumproba
+from skordinal.utils.extmath import _losses_to_proba, proba_to_cumproba
 from skordinal.utils.validation import check_ordinal_targets
 
 
@@ -200,7 +200,7 @@ class ELMOP(ClassifierMixin, BaseEstimator):
 
     def _proba(self, X):
         """Compute class probabilities from pre-validated X."""
-        return losses_to_proba(self._losses(X))
+        return _losses_to_proba(self._losses(X))
 
     def predict(self, X):
         """Predict ordinal class labels for patterns in X.
