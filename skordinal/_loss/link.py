@@ -281,7 +281,7 @@ class CloglogLink(BaseLink):
             return -np.expm1(-np.exp(raw_prediction))
 
     def logcdf(self, t: np.ndarray) -> np.ndarray:
-        with np.errstate(over="ignore", divide="ignore"):
+        with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
             w = np.exp(t)
             # Switch to log1p at log 2 as log1mexp does, before t and the factor cancel
             return np.where(
@@ -369,7 +369,8 @@ class CauchitLink(BaseLink):
     def logcdf(self, t: np.ndarray) -> np.ndarray:
         # The angle is pi times F of minus the absolute margin, on either side
         angle = np.arctan2(1.0, np.abs(t))
-        return np.where(t > 0.0, np.log1p(-angle / np.pi), np.log(angle) - _LOG_PI)
+        with np.errstate(divide="ignore"):
+            return np.where(t > 0.0, np.log1p(-angle / np.pi), np.log(angle) - _LOG_PI)
 
     def dlogcdf(self, t: np.ndarray) -> np.ndarray:
         h = np.hypot(1.0, t)

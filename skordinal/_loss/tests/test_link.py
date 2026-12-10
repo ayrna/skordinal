@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from numpy.testing import assert_allclose
+from numpy.testing import assert_allclose, assert_array_equal
 
 from skordinal._loss import get_link
 from skordinal._loss.link import _LINKS
@@ -95,6 +95,18 @@ def test_link_extreme_margins(name):
 
     for method in METHODS:
         assert not np.isnan(getattr(link, method)(t)).any()
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("name", LINKS)
+def test_link_infinite_margins(name):
+    """The distribution and its logarithms reach their limits at infinite margins."""
+    link = get_link(name)
+    t = np.array([-np.inf, np.inf])
+
+    assert_array_equal(link.inverse(t), [0.0, 1.0])
+    assert_array_equal(link.logcdf(t), [-np.inf, 0.0])
+    assert_array_equal(link.logsf(t), [0.0, -np.inf])
 
 
 @pytest.mark.parametrize("name", LINKS)
