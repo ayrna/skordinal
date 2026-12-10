@@ -8,6 +8,7 @@ import numpy as np
 from scipy.special import erfcx, expit, exprel, log_expit, log_ndtr, logit, ndtr, ndtri
 
 _SQRT_2_OVER_PI = np.sqrt(2.0 / np.pi)
+_LOG_SQRT_2PI = 0.5 * np.log(2.0 * np.pi)
 _LOG_PI = np.log(np.pi)
 
 
@@ -212,9 +213,11 @@ class ProbitLink(BaseLink):
 
     ``Phi`` is the standard normal distribution function and ``phi`` its
     density. ``phi(t) / Phi(t)`` comes from ``erfcx``, so it has no 0/0 where
-    ``Phi`` underflows. The second derivative needs its sum with ``t``, which
-    below ``t = -30`` comes, with the ratio itself, from the asymptotic series
-    of the inverse Mills ratio, since the two terms cancel there.
+    ``Phi`` underflows. Where ``erfcx`` overflows ``Phi`` is 1 and the ratio is
+    ``phi``, and below ``t = -1e8``, where ``erfcx`` is subnormal, the ratio is
+    ``-t`` to the rounding. The second derivative needs its sum with ``t``,
+    which below ``t = -30`` comes, with the ratio itself, from the asymptotic
+    series of the inverse Mills ratio, since the two terms cancel there.
     """
 
     name = "probit"
@@ -233,9 +236,14 @@ class ProbitLink(BaseLink):
         return log_ndtr(t)
 
     def dlogcdf(self, t: np.ndarray) -> np.ndarray:
-        # Where erfcx overflows to inf the ratio underflows to 0, its limit
-        with np.errstate(over="ignore"):
-            return _SQRT_2_OVER_PI / erfcx(-t / np.sqrt(2.0))
+        # Take the density where erfcx overflows, since Phi is 1 there
+        with np.errstate(over="ignore", divide="ignore"):
+            scaled = erfcx(-t / np.sqrt(2.0))
+            density = np.exp(-0.5 * t * t - _LOG_SQRT_2PI)
+            ratio = np.where(np.isinf(scaled), density, _SQRT_2_OVER_PI / scaled)
+
+        # Take -t far in the lower tail, where its next term is below the rounding
+        return np.where(t < -1e8, -t, ratio)
 
     def d2logcdf(self, t: np.ndarray) -> np.ndarray:
         ratio = self.dlogcdf(t)
@@ -263,8 +271,9 @@ class CloglogLink(BaseLink):
     ``F = w * exprel(-w)`` and ``F' / F = 1 / exprel(w)``, so ``log F`` nears
     ``t`` and ``F' / F`` nears 1 where ``w`` underflows. The derivative of
     ``F' / F`` is ``F' / F`` times ``1 - w / (1 - exp(-w))``, which takes its
-    series below ``w = 0.1``, where its two terms cancel. An overflow of ``w``
-    gives the limit of every method.
+    series below ``w = 0.1``, where its two terms cancel. Where ``exprel(w)``
+    overflows ``1 - exp(-w)`` is 1, so ``F' / F`` is ``exp(t - w)``. An overflow
+    of ``w`` gives the limit of every method.
     """
 
     name = "cloglog"
@@ -289,8 +298,13 @@ class CloglogLink(BaseLink):
             )
 
     def dlogcdf(self, t: np.ndarray) -> np.ndarray:
-        with np.errstate(over="ignore"):
-            return 1.0 / exprel(np.exp(t))
+        with np.errstate(over="ignore", invalid="ignore"):
+            w = np.exp(t)
+            scaled = exprel(w)
+            # Take exp(t - w) where only exprel overflows, 1 / inf where w does too
+            return np.where(
+                np.isinf(scaled) & np.isfinite(w), np.exp(t - w), 1.0 / scaled
+            )
 
     def d2logcdf(self, t: np.ndarray) -> np.ndarray:
         with np.errstate(over="ignore", invalid="ignore"):
@@ -306,8 +320,8 @@ class CloglogLink(BaseLink):
                 )
             )
             factor = np.where(w < 0.1, series, 1.0 - w / -np.expm1(-w))
-            # Return the limit zero where w is infinite and the quotient undefined
-            return np.where(np.isinf(w), 0.0, factor / exprel(w))
+            # Return the limit zero where w is infinite and the product undefined
+            return np.where(np.isinf(w), 0.0, factor * self.dlogcdf(t))
 
 
 class LoglogLink(BaseLink):

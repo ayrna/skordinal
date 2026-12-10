@@ -14,6 +14,8 @@ T_VALUES = np.concatenate(
         np.linspace(-700.0, 700.0, 141),
         np.linspace(-3.0, 3.0, 25),
         [-750.0, -30.5, -29.5, 750.0],
+        # Margins where erfcx or exprel overflow but the curvature is a normal double
+        [-37.7, -6.575, 6.575, 37.7],
     ]
 )
 
@@ -115,6 +117,23 @@ def test_link_inverse_identity(name):
     link = get_link(name)
     t = np.linspace(-2.0, 2.0, 21)
     assert_allclose(link.link(link.inverse(t)), t)
+
+
+@pytest.mark.parametrize(
+    "name, method, x, asymptote",
+    [
+        pytest.param(
+            "probit",
+            "dlogcdf",
+            -np.finfo(float).max,
+            np.finfo(float).max,
+            id="probit_rate_largest_double",
+        ),
+    ],
+)
+def test_link_tail_asymptote(name, method, x, asymptote):
+    """A method nears its closed-form asymptote far in a tail."""
+    assert_allclose(getattr(get_link(name), method)(np.array([x])), [asymptote])
 
 
 @pytest.mark.parametrize("name", LINKS)
