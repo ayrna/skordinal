@@ -5,7 +5,7 @@ from numbers import Integral, Real
 import numpy as np
 from scipy.special import expit, ndtr
 
-from skordinal.utils.extmath import params_to_thresholds, thresholds_grad
+from skordinal.utils.extmath import _params_to_thresholds, _thresholds_grad
 
 _LINK_FUNCTIONS = ("logit", "probit", "cloglog")
 
@@ -143,7 +143,7 @@ class CLM:
             Non-decreasing thresholds.
         """
         params = self._check_params(params)
-        return params_to_thresholds(params) + self.min_distance * np.arange(
+        return _params_to_thresholds(params) + self.min_distance * np.arange(
             self.n_params
         )
 
@@ -236,7 +236,7 @@ class CLM:
 
         # eta = theta - z
         grad_z = -np.sum(grad_eta, axis=1).reshape(z_shape)
-        grad_params = thresholds_grad(
+        grad_params = _thresholds_grad(
             self._check_params(params), np.sum(grad_eta, axis=0)
         )
         return grad_z, grad_params

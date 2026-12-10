@@ -41,10 +41,10 @@ classifiers = [
     "Topic :: Software Development :: Libraries",
 ]
 dependencies = [
-    "scikit-learn>=1.6",
-    "numpy>=1.23",
-    "pandas>=1.5",
-    "scipy>=1.10",
+    "scikit-learn>=1.8",
+    "numpy>=2.3",
+    "pandas>=2.3",
+    "scipy>=1.15",
     "joblib>=1.3",
 ]
 

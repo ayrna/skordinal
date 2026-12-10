@@ -16,7 +16,7 @@ from sklearn.utils._param_validation import HasMethods, StrOptions
 from sklearn.utils.validation import check_is_fitted, validate_data
 
 from skordinal.preprocessing import build_coding_matrix
-from skordinal.utils.extmath import cumproba_to_proba, losses_to_proba
+from skordinal.utils.extmath import _losses_to_proba, cumproba_to_proba
 from skordinal.utils.validation import check_ordinal_targets
 
 
@@ -251,7 +251,7 @@ class OrdinalDecompositionClassifier(
         }[self._decision_method_]
 
         # Transforming from binary problems to the original problem
-        return losses_to_proba(loss_fn(predictions))
+        return _losses_to_proba(loss_fn(predictions))
 
     def _get_predictions(self, X: np.ndarray) -> np.ndarray:
         """Return the probability of positive class membership.

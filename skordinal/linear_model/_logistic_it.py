@@ -10,14 +10,14 @@ from sklearn.utils._param_validation import Interval, StrOptions
 from sklearn.utils.class_weight import compute_sample_weight
 from sklearn.utils.validation import check_is_fitted, validate_data
 
-from skordinal.utils._optimize import _check_optimize_result
 from skordinal.utils.extmath import (
+    _params_to_thresholds,
+    _thresholds_grad,
+    _thresholds_to_params,
     cumproba_to_proba,
-    params_to_thresholds,
     repair_cumproba,
-    thresholds_grad,
-    thresholds_to_params,
 )
+from skordinal.utils.optimize import _check_optimize_result
 from skordinal.utils.validation import check_ordinal_targets
 
 
@@ -193,7 +193,7 @@ class LogisticIT(ClassifierMixin, BaseEstimator):
 
         self.n_iter_ = _check_optimize_result("lbfgs", result, self.max_iter)
         self.coef_ = result.x[:n_features]
-        self.thresholds_ = params_to_thresholds(result.x[n_features:])
+        self.thresholds_ = _params_to_thresholds(result.x[n_features:])
         self.loss_ = float(result.fun)
 
         return self
@@ -320,7 +320,7 @@ class LogisticIT(ClassifierMixin, BaseEstimator):
         quantiles = np.arange(1, n_classes) / n_classes
         b_init = np.log(quantiles / (1.0 - quantiles))
 
-        t = thresholds_to_params(b_init)
+        t = _thresholds_to_params(b_init)
 
         return np.concatenate([w, t])
 
@@ -336,7 +336,7 @@ class LogisticIT(ClassifierMixin, BaseEstimator):
         """Return the Immediate-Threshold loss + L2 objective and gradient."""
         w = params[:n_features]
         t = params[n_features:]
-        thresholds = params_to_thresholds(t)
+        thresholds = _params_to_thresholds(t)
 
         n = X.shape[0]
         K = n_classes
@@ -376,6 +376,6 @@ class LogisticIT(ClassifierMixin, BaseEstimator):
         np.add.at(grad_b, y_enc[mask_r], -sigma_right[mask_r] * sample_weight[mask_r])
         grad_b /= n
 
-        grad_t = thresholds_grad(t, grad_b)
+        grad_t = _thresholds_grad(t, grad_b)
 
         return float(J), np.concatenate([grad_w, grad_t])
