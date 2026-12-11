@@ -60,7 +60,6 @@ dev = [
     "pytest>=7.0",
     "pytest-cov",
     "pytest-xdist[psutil]",
-    "pytest-benchmark",
     "ruff>=0.4",
     "mypy>=1.9",
     "pre-commit",
@@ -154,10 +153,14 @@ ext-modules = [
 
 [tool.pytest.ini_options]
 testpaths = ["skordinal"]
-addopts = ["--color=yes", "--import-mode=importlib", "-m", "not network"]
+addopts = [
+    "--color=yes",
+    "--import-mode=importlib",
+    "-m",
+    "not network",
+    "--doctest-modules",
+]
 markers = [
-    "slow: benchmarks and long-running tests",
-    "integration: end-to-end sklearn pipeline integration",
     "network: tests that require a live internet connection",
 ]
 

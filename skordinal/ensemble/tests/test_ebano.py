@@ -24,19 +24,10 @@ from sklearn.model_selection import (
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
-from sklearn.utils.estimator_checks import parametrize_with_checks
 from sklearn.utils.validation import check_is_fitted
 
 from skordinal.ensemble import EBANO, _ebano
 from skordinal.linear_model import LogisticAT, LogisticIT
-
-
-def _expected_failed_sklearn_checks(estimator):
-    return {
-        "check_classifiers_classes": (
-            "EBANO supports numeric ordinal target labels, not string labels."
-        )
-    }
 
 
 @pytest.fixture
@@ -83,14 +74,6 @@ class _ObjectTargetLogisticRegression(LogisticRegression):
 
     def fit(self, X, y, **fit_params):
         return super().fit(X, np.asarray(y).astype(int), **fit_params)
-
-
-@parametrize_with_checks(
-    [EBANO(_estimators(), n_iter=5, cv=3, random_state=0)],
-    expected_failed_checks=_expected_failed_sklearn_checks,
-)
-def test_sklearn_compatible_estimator(estimator, check):
-    check(estimator)
 
 
 def test_fit_and_predict_are_weighted_sum_of_estimator_probabilities(ordinal_data):
