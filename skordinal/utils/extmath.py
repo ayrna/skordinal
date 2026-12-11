@@ -67,43 +67,32 @@ def _isotonic_repair(cumproba, diffs):
 
 
 def repair_cumproba(cumproba: ArrayLike) -> NDArray[np.float64]:
-    """Apply row-wise isotonic regression to enforce monotonicity in [0, 1].
+    """Project each row onto the non-decreasing sequences by isotonic regression.
 
-    Each row of ``cumproba`` is independently fitted with isotonic regression
-    bounded to ``[0, 1]`` and required to be non-decreasing. The returned
-    array has the same shape as the input.
-
-    This is the canonical primitive for repairing cumulative probability
-    outputs produced by ordinal classifiers whose backends (e.g. raw sigmoid,
-    independent binary boosters) do not guarantee monotonicity.
+    Each row becomes the closest non-decreasing row in the least-squares sense,
+    which stays in ``[0, 1]``. A non-decreasing row is returned unchanged.
 
     Parameters
     ----------
-    cumproba : array-like of shape (n_samples, n_thresholds)
-        Cumulative probabilities. Each entry should lie in ``[0, 1]``.
+    cumproba : array-like of shape (n_samples, n_classes - 1)
+        Cumulative probabilities in ``[0, 1]``.
 
     Returns
     -------
-    repaired : ndarray of shape (n_samples, n_thresholds), dtype np.float64
-        Each row is non-decreasing with values in ``[0, 1]``.
+    repaired : ndarray of shape (n_samples, n_classes - 1)
+        Non-decreasing cumulative probabilities.
 
     Raises
     ------
     ValueError
-        If ``cumproba`` is not 2-D, has zero columns, contains NaN /
-        inf values, or has any entry outside ``[0, 1]``. Upstream
-        ``ValueError`` from ``check_array`` (e.g. NaN inputs) is
-        propagated unchanged.
-
-    TypeError
-        If ``cumproba`` is a sparse matrix.
+        If ``cumproba`` is not 2-D, is empty, holds a non-finite value or has an
+        entry outside ``[0, 1]``.
 
     Examples
     --------
     >>> import numpy as np
     >>> from skordinal.utils.extmath import repair_cumproba
-    >>> raw = np.array([[0.4, 0.2, 0.7]])  # column 1 violates monotonicity
-    >>> repair_cumproba(raw)
+    >>> repair_cumproba(np.array([[0.4, 0.2, 0.7]]))
     array([[0.3, 0.3, 0.7]])
     """
     cumproba = _check_cumproba(cumproba)
@@ -113,29 +102,18 @@ def repair_cumproba(cumproba: ArrayLike) -> NDArray[np.float64]:
 def proba_to_cumproba(proba: ArrayLike) -> NDArray[np.float64]:
     """Convert class-wise ``P(Y = k)`` to cumulative ``P(Y <= k)``.
 
-    Takes a matrix of class-wise probabilities ``P(Y = k | x)`` for
-    ``k = 1, ..., n_classes`` and returns the cumulative probabilities
-    ``P(Y <= k | x)`` for ``k = 1, ..., n_classes - 1``, i.e. all
-    partial row sums except the last (which is always 1).
-
-    This is the inverse of ``cumproba_to_proba``: for valid ``proba``
-    (non-negative rows summing to ~1),
-    ``cumproba_to_proba(proba_to_cumproba(proba))`` recovers ``proba``
-    up to floating-point error. The result is clipped to ``[0, 1]`` (a
-    cumulative sum can drift a few ulps above 1) so it stays valid
-    input for ``repair_cumproba`` and ``cumproba_to_proba``.
+    The cumulative probabilities are the partial row sums without the last
+    one, clipped to ``[0, 1]``, which rounding can exceed.
 
     Parameters
     ----------
-    proba : array-like of shape (n_samples, n_classes), dtype float
-        Class-wise probabilities. Each row should be non-negative and
-        sum to ~1.
+    proba : array-like of shape (n_samples, n_classes)
+        Class probabilities, each row non-negative and summing to one.
 
     Returns
     -------
-    cumproba : ndarray of shape (n_samples, n_classes - 1), dtype np.float64
-        Cumulative probabilities. Each row is non-decreasing with
-        values in ``[0, 1]`` for valid input.
+    cumproba : ndarray of shape (n_samples, n_classes - 1)
+        Cumulative probabilities.
 
     Raises
     ------
@@ -145,13 +123,11 @@ def proba_to_cumproba(proba: ArrayLike) -> NDArray[np.float64]:
     Examples
     --------
     >>> import numpy as np
-    >>> from skordinal.utils.extmath import (
-    ...     proba_to_cumproba, cumproba_to_proba
-    ... )
-    >>> P = np.array([[0.2, 0.3, 0.4, 0.1]])
-    >>> proba_to_cumproba(P)
+    >>> from skordinal.utils.extmath import cumproba_to_proba, proba_to_cumproba
+    >>> proba = np.array([[0.2, 0.3, 0.4, 0.1]])
+    >>> proba_to_cumproba(proba)
     array([[0.2, 0.5, 0.9]])
-    >>> np.allclose(cumproba_to_proba(proba_to_cumproba(P)), P)
+    >>> np.allclose(cumproba_to_proba(proba_to_cumproba(proba)), proba)
     True
     """
     proba = check_array(proba, dtype=np.float64, input_name="proba")

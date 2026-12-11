@@ -2,8 +2,8 @@ Utilities
 =========
 
 A small public utility tier for ordinal estimator authors, covering target
-validation and cumulative-probability helpers used by classifiers and metrics
-throughout skordinal.
+validation and cumulative-probability helpers used by the classifiers of
+skordinal.
 
 .. currentmodule:: skordinal.utils
 
