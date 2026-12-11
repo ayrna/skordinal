@@ -10,6 +10,7 @@ from sklearn.dummy import DummyClassifier
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 
+import skordinal.metrics
 from skordinal.experiments import Experiment, ExperimentResult, ModelConfig
 
 _MINIMAL_CONF: ModelConfig = ModelConfig(SVC())
@@ -363,3 +364,33 @@ def test_run_scores_on_the_fitted_scale(split_with_test):
     # Without the fitted scale the two extremes look adjacent, scoring 1.0
     npt.assert_array_equal(result.best_model.classes_, [0, 10, 20])
     assert result.test_metrics["accuracy_off1_score_test"] == pytest.approx(2 / 3)
+
+
+@pytest.mark.parametrize(
+    "metric",
+    ["accuracy_off1_score", "average_mean_absolute_error", "weighted_kappa"],
+)
+def test_run_scores_a_class_present_only_in_the_test_split(metric):
+    """A test-only class extends the fitted scale instead of raising."""
+
+    class Cycle(DummyClassifier):
+        """Predicts the fitted classes in turn."""
+
+        def predict(self, X):
+            return np.resize(self.classes_, len(X))
+
+    X_train = np.zeros((30, 2))
+    y_train = np.tile([0, 1, 2], 10)
+    X_test = np.zeros((8, 2))
+    y_test = np.array([0, 1, 2, 3, 3, 2, 1, 0])
+    exp = _make_experiment(
+        ModelConfig(Cycle(strategy="most_frequent")), eval_metrics=[metric]
+    )
+
+    result = _call_run(exp, X_train, y_train, X_test, y_test)
+
+    npt.assert_array_equal(result.best_model.classes_, [0, 1, 2])
+    expected = getattr(skordinal.metrics, metric)(
+        y_test, result.test_predicted_y, labels=[0, 1, 2, 3]
+    )
+    assert result.test_metrics[metric + "_test"] == pytest.approx(expected)
