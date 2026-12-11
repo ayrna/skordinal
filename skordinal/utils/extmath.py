@@ -39,11 +39,10 @@ def _check_cumproba(cumproba):
         cumproba, ensure_2d=True, dtype=np.float64, input_name="cumproba"
     )
 
-    if cumproba.min() < 0.0 or cumproba.max() > 1.0:
-        raise ValueError(
-            f"cumproba entries must lie in [0, 1], got range "
-            f"[{cumproba.min():.4g}, {cumproba.max():.4g}]."
-        )
+    if cumproba.max() > 1.0:
+        raise ValueError(f"cumproba contains values greater than 1: {cumproba.max()}")
+    if cumproba.min() < 0.0:
+        raise ValueError(f"cumproba contains values lower than 0: {cumproba.min()}")
 
     return cumproba
 
@@ -123,9 +122,6 @@ def proba_to_cumproba(proba):
     cumulative sum can drift a few ulps above 1) so it stays valid
     input for ``repair_cumproba`` and ``cumproba_to_proba``.
 
-    It does not validate its input; callers must pass valid
-    probability rows.
-
     Parameters
     ----------
     proba : array-like of shape (n_samples, n_classes), dtype float
@@ -137,6 +133,11 @@ def proba_to_cumproba(proba):
     cumproba : ndarray of shape (n_samples, n_classes - 1), dtype np.float64
         Cumulative probabilities. Each row is non-decreasing with
         values in ``[0, 1]`` for valid input.
+
+    Raises
+    ------
+    ValueError
+        If ``proba`` is not 2-D, is empty or holds a non-finite value.
 
     Examples
     --------
@@ -150,7 +151,7 @@ def proba_to_cumproba(proba):
     >>> np.allclose(cumproba_to_proba(proba_to_cumproba(P)), P)
     True
     """
-    proba = np.asarray(proba, dtype=np.float64)
+    proba = check_array(proba, dtype=np.float64, input_name="proba")
     cumproba = np.cumsum(proba, axis=1)[:, :-1]
     np.clip(cumproba, 0.0, 1.0, out=cumproba)
     return cumproba
@@ -221,8 +222,8 @@ def cumproba_to_proba(cumproba, repair=True):
         diffs = np.diff(cumproba, axis=1)
         if (diffs < 0.0).any():
             raise ValueError(
-                f"cumproba rows must be non-decreasing, got minimum diff "
-                f"{diffs.min():.4g}."
+                "cumproba rows must be non-decreasing; got a minimum difference "
+                f"of {diffs.min()}."
             )
         class_proba[:, 0] = cumproba[:, 0]
         class_proba[:, 1:-1] = diffs

@@ -132,29 +132,36 @@ def test_cumproba_to_proba_gives_distributions(n_thresholds):
             repair_cumproba,
             {},
             [[-0.1, 0.5]],
-            r"cumproba entries must lie in \[0, 1\]",
+            "cumproba contains values lower than 0",
             id="repair_negative",
         ),
         pytest.param(
             repair_cumproba,
             {},
             [[0.5, 1.2]],
-            r"cumproba entries must lie in \[0, 1\]",
+            "cumproba contains values greater than 1",
             id="repair_above_one",
         ),
         pytest.param(
             cumproba_to_proba,
             {},
             [[-0.1, 0.5]],
-            r"cumproba entries must lie in \[0, 1\]",
+            "cumproba contains values lower than 0",
             id="negative",
         ),
         pytest.param(
             cumproba_to_proba,
             {},
             [[0.5, 1.2]],
-            r"cumproba entries must lie in \[0, 1\]",
+            "cumproba contains values greater than 1",
             id="above_one",
+        ),
+        pytest.param(
+            cumproba_to_proba,
+            {},
+            [[0.01, np.nextafter(1.0, 2.0)]],
+            r"1\.0000000000000002",
+            id="above_one_by_an_ulp",
         ),
         pytest.param(
             cumproba_to_proba,
@@ -211,6 +218,21 @@ def test_proba_to_cumproba_returns_float64():
     proba = np.array([[0.25, 0.25, 0.5]], dtype=np.float32)
 
     assert proba_to_cumproba(proba).dtype == np.float64
+
+
+@pytest.mark.parametrize(
+    "proba, match",
+    [
+        pytest.param([0.2, 0.3, 0.5], "Expected 2D array", id="1d"),
+        pytest.param(np.full((2, 2, 2), 0.25), "Found array with dim 3", id="3d"),
+        pytest.param([[0.2, np.nan, 0.8]], "Input proba contains NaN", id="nan"),
+        pytest.param([[0.2, np.inf, 0.8]], "Input proba contains infinity", id="inf"),
+    ],
+)
+def test_proba_to_cumproba_rejects_invalid(proba, match):
+    """A proba that is not a finite 2-D array raises ValueError."""
+    with pytest.raises(ValueError, match=match):
+        proba_to_cumproba(np.array(proba))
 
 
 @pytest.mark.parametrize(
