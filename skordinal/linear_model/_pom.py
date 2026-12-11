@@ -11,14 +11,14 @@ from sklearn.utils._param_validation import Interval, StrOptions
 from sklearn.utils.class_weight import compute_sample_weight
 from sklearn.utils.validation import check_is_fitted, validate_data
 
-from skordinal.utils._optimize import _check_optimize_result
 from skordinal.utils.extmath import (
+    _params_to_thresholds,
+    _thresholds_grad,
+    _thresholds_to_params,
     cumproba_to_proba,
-    params_to_thresholds,
     repair_cumproba,
-    thresholds_grad,
-    thresholds_to_params,
 )
+from skordinal.utils.optimize import _check_optimize_result
 from skordinal.utils.validation import check_ordinal_targets
 
 # Saturation bounds for the complementary-log-log link: exp(-exp(30))
@@ -250,7 +250,7 @@ class POM(ClassifierMixin, BaseEstimator):
 
         self.n_iter_ = _check_optimize_result(self.solver, result, self.max_iter)
         self.coef_ = result.x[:n_features]
-        self.thresholds_ = params_to_thresholds(result.x[n_features:])
+        self.thresholds_ = _params_to_thresholds(result.x[n_features:])
         self.loss_ = float(result.fun)
 
         return self
@@ -414,7 +414,7 @@ class POM(ClassifierMixin, BaseEstimator):
         """Compute the NLL + L2 objective and its gradient."""
         w = params[:n_features]
         t = params[n_features:]
-        thresholds = params_to_thresholds(t)  # (K-1,)
+        thresholds = _params_to_thresholds(t)  # (K-1,)
         n_samples = X.shape[0]
 
         f = X @ w  # (n,)
@@ -464,7 +464,7 @@ class POM(ClassifierMixin, BaseEstimator):
         )[: n_classes - 1] / n_samples
 
         # Chain rule through the cumsum-of-squares threshold reparametrisation
-        grad_t = thresholds_grad(t, grad_b)
+        grad_t = _thresholds_grad(t, grad_b)
 
         return float(J), np.concatenate([grad_w, grad_t])
 
@@ -487,6 +487,6 @@ class POM(ClassifierMixin, BaseEstimator):
             # cauchit
             b_init = np.tan(math.pi * (quantiles - 0.5))
 
-        t = thresholds_to_params(b_init)
+        t = _thresholds_to_params(b_init)
 
         return np.concatenate([w, t])

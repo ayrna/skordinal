@@ -42,6 +42,34 @@ jobs:
       - name: Run tests
         run: pytest -m "not network"
 
+  minimum-versions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Pin the dependencies to their minimum versions
+        shell: python
+        run: |
+          import tomllib
+
+          with open("pyproject.toml", "rb") as fh:
+              dependencies = tomllib.load(fh)["project"]["dependencies"]
+          with open("minimum-versions.txt", "w") as fh:
+              fh.write("\n".join(dep.replace(">=", "==") for dep in dependencies))
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]" -c minimum-versions.txt
+
+      - name: Run tests
+        run: pytest
+
   coverage:
     runs-on: ubuntu-latest
     steps:
