@@ -309,7 +309,12 @@ def proba_to_cumproba(proba: ArrayLike) -> NDArray[np.float64]:
     True
     """
     proba = check_array(proba, dtype=np.float64, input_name="proba")
-    cumproba = np.cumsum(proba, axis=1)[:, :-1]
+
+    # Add the columns one by one, faster than a cumsum along the short rows
+    cumproba = proba[:, :-1].copy()
+    for k in range(1, cumproba.shape[1]):
+        cumproba[:, k] += cumproba[:, k - 1]
+
     np.clip(cumproba, 0.0, 1.0, out=cumproba)
     return cumproba
 
@@ -487,5 +492,6 @@ def _losses_to_proba(losses):
     if not (losses >= 0.0).all():
         raise ValueError("losses must be non-negative and not NaN.")
 
-    tiny = np.finfo(np.float64).tiny
-    return softmax(1.0 / (losses + tiny), copy=False)
+    scores = losses + np.finfo(np.float64).tiny
+    np.divide(1.0, scores, out=scores)
+    return softmax(scores, copy=False)
