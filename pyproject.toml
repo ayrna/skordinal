@@ -60,6 +60,7 @@ dev = [
     "pytest>=7.0",
     "pytest-cov",
     "pytest-xdist[psutil]",
+    "mpmath",
     "ruff>=0.4",
     "mypy>=1.9",
     "pre-commit",
