@@ -1,6 +1,9 @@
 """Mathematical utilities shared across ordinal classifiers."""
 
+from __future__ import annotations
+
 import numpy as np
+from numpy.typing import ArrayLike, NDArray
 from sklearn.isotonic import isotonic_regression
 from sklearn.utils import check_array
 from sklearn.utils.extmath import softmax
@@ -63,7 +66,7 @@ def _isotonic_repair(cumproba, diffs):
     return repaired
 
 
-def repair_cumproba(cumproba):
+def repair_cumproba(cumproba: ArrayLike) -> NDArray[np.float64]:
     """Apply row-wise isotonic regression to enforce monotonicity in [0, 1].
 
     Each row of ``cumproba`` is independently fitted with isotonic regression
@@ -107,7 +110,7 @@ def repair_cumproba(cumproba):
     return _isotonic_repair(cumproba, np.diff(cumproba, axis=1))
 
 
-def proba_to_cumproba(proba):
+def proba_to_cumproba(proba: ArrayLike) -> NDArray[np.float64]:
     """Convert class-wise ``P(Y = k)`` to cumulative ``P(Y <= k)``.
 
     Takes a matrix of class-wise probabilities ``P(Y = k | x)`` for
@@ -157,7 +160,9 @@ def proba_to_cumproba(proba):
     return cumproba
 
 
-def cumproba_to_proba(cumproba, repair=True):
+def cumproba_to_proba(
+    cumproba: ArrayLike, *, repair: bool = True
+) -> NDArray[np.float64]:
     """Convert cumulative ``P(Y <= k)`` to class-wise ``P(Y = k)``.
 
     Takes a matrix of cumulative probabilities ``P(Y <= k | x)`` for
