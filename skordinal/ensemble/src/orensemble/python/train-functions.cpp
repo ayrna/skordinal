@@ -117,8 +117,8 @@ lemga::DataSet *loadData(PyObject *features, PyObject *labels, const boostrankPa
 {
     lemga::DataSet *pd = new lemga::DataSet();
 
-    ssize_t instance_number = PyList_Size(features); /*features rows*/
-    ssize_t label_number = PyList_Size(labels);
+    Py_ssize_t instance_number = PyList_Size(features); /*features rows*/
+    Py_ssize_t label_number = PyList_Size(labels);
 
     if (instance_number != label_number)
     {
@@ -127,7 +127,7 @@ lemga::DataSet *loadData(PyObject *features, PyObject *labels, const boostrankPa
         return NULL;
     }
 
-    for (ssize_t i = 0; i < instance_number; ++i)
+    for (Py_ssize_t i = 0; i < instance_number; ++i)
     {
         lemga::Input x(params.n_in);
         lemga::Output y(params.n_out);
