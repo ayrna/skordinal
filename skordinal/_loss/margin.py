@@ -178,7 +178,9 @@ class ExponentialMargin(BaseMargin):
 
     def cumproba(self, eta: np.ndarray) -> np.ndarray:
         """Return ``sigma(2 * eta)``."""
-        return expit(2.0 * eta)
+        # Doubling the largest finite margins gives infinities, whose sigmoid is exact
+        with np.errstate(over="ignore"):
+            return expit(2.0 * eta)
 
     def optimal_threshold(self, log_ratio: np.ndarray) -> np.ndarray:
         """Return half of ``log_ratio``."""

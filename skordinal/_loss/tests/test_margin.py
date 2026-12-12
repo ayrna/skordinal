@@ -6,7 +6,7 @@ import warnings
 import numpy as np
 import pytest
 import scipy.optimize
-from numpy.testing import assert_allclose
+from numpy.testing import assert_allclose, assert_array_equal
 
 from skordinal._loss import BaseMargin, ExponentialMargin, LogisticMargin, get_margin
 from skordinal._loss.margin import _MARGINS
@@ -82,6 +82,16 @@ def test_logistic_extremes():
     ]
     for value, reference in zip(values, expected):
         assert_allclose(value, reference, rtol=1e-12, atol=0.0)
+
+
+@pytest.mark.filterwarnings("error")
+def test_exponential_margin_cumproba_extremes():
+    """The exponential estimate is 0 and 1 at the largest finite margins, silently."""
+    largest = np.finfo(np.float64).max
+
+    cumproba = ExponentialMargin().cumproba(np.array([-largest, largest]))
+
+    assert_array_equal(cumproba, [0.0, 1.0])
 
 
 def test_get_margin():
