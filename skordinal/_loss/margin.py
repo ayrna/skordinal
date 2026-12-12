@@ -14,13 +14,25 @@ class BaseMargin(ABC):
     A margin penalty function ``phi`` penalizes the signed margin
     ``z = s * eta`` of a sample at a threshold, with ``s = +1`` when its class
     lies at or below the threshold and ``-1`` otherwise. ``z`` is positive on
-    the right side of the threshold, and ``phi`` is non-increasing.
+    the right side of the threshold, and ``phi`` is non-increasing. A margin
+    penalty function that estimates probabilities also has ``cumproba(eta)``,
+    its estimate of ``P(Y <= k)``.
 
     Attributes
     ----------
     name : str
         Name that :func:`get_margin` resolves.
+
+    has_hessian : bool
+        Whether ``phi''`` vanishes only where ``phi'`` does, so that a Newton
+        solver can use it.
+
+    is_probabilistic : bool
+        Whether the margin penalty function has ``cumproba``.
     """
+
+    is_probabilistic = False
+    has_hessian = True
 
     @property
     @abstractmethod
@@ -58,21 +70,6 @@ class BaseMargin(ABC):
 
         d2phi : array
             Element-wise second derivatives.
-        """
-
-    @abstractmethod
-    def cumproba(self, eta: np.ndarray) -> np.ndarray:
-        """Predict cumulative probabilities.
-
-        Parameters
-        ----------
-        eta : array
-            Unsigned margins ``theta_k - f``.
-
-        Returns
-        -------
-        array
-            Element-wise estimates of ``P(Y <= k)``.
         """
 
     @abstractmethod
@@ -127,6 +124,7 @@ class LogisticMargin(BaseMargin):
     """
 
     name = "logistic"
+    is_probabilistic = True
 
     def phi(self, z: np.ndarray) -> np.ndarray:
         return np.logaddexp(0.0, -z)
@@ -137,6 +135,18 @@ class LogisticMargin(BaseMargin):
         return -sigma_minus, sigma_minus * expit(z)
 
     def cumproba(self, eta: np.ndarray) -> np.ndarray:
+        """Predict cumulative probabilities.
+
+        Parameters
+        ----------
+        eta : array
+            Unsigned margins ``theta_k - f``.
+
+        Returns
+        -------
+        array
+            Element-wise estimates of ``P(Y <= k)``.
+        """
         return expit(eta)
 
     def optimal_threshold(self, log_ratio: np.ndarray) -> np.ndarray:
@@ -163,6 +173,7 @@ class ExponentialMargin(BaseMargin):
     """
 
     name = "exponential"
+    is_probabilistic = True
 
     def phi(self, z: np.ndarray) -> np.ndarray:
         return np.exp(-z)
@@ -172,6 +183,18 @@ class ExponentialMargin(BaseMargin):
         return -e, e
 
     def cumproba(self, eta: np.ndarray) -> np.ndarray:
+        """Predict cumulative probabilities.
+
+        Parameters
+        ----------
+        eta : array
+            Unsigned margins ``theta_k - f``.
+
+        Returns
+        -------
+        array
+            Element-wise estimates of ``P(Y <= k)``.
+        """
         # Doubling the largest finite margins gives infinities, whose sigmoid is exact
         with np.errstate(over="ignore"):
             return expit(2.0 * eta)
@@ -180,7 +203,75 @@ class ExponentialMargin(BaseMargin):
         return 0.5 * log_ratio
 
 
-_MARGINS = {margin.name: margin for margin in (LogisticMargin(), ExponentialMargin())}
+class SmoothHingeMargin(BaseMargin):
+    """Smooth hinge margin penalty function of Rennie and Srebro [1]_.
+
+    ``phi(z)`` is ``1 / 2 - z`` for ``z <= 0``, ``(1 - z) ** 2 / 2`` for
+    ``0 < z < 1`` and 0 for ``z >= 1``, the hinge with its corner rounded by a
+    parabola, so the loss is differentiable everywhere. Its second derivative
+    vanishes for ``z <= 0``, where the first does not, so a Newton solver
+    cannot use it. It estimates no probabilities.
+
+    References
+    ----------
+    .. [1] J. D. M. Rennie and N. Srebro, "Loss functions for preference
+       levels: regression with discrete ordered labels", IJCAI Multidisciplinary
+       Workshop on Advances in Preference Handling, 2005.
+    """
+
+    name = "smooth_hinge"
+    has_hessian = False
+
+    def phi(self, z: np.ndarray) -> np.ndarray:
+        # Square only the clipped parabola, so that no finite margin overflows
+        parabola = np.clip(1.0 - z, 0.0, 1.0)
+        return 0.5 * parabola**2 + np.maximum(0.0, -z)
+
+    def derivatives(self, z: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        inside = (z > 0.0) & (z < 1.0)
+        return -np.clip(1.0 - z, 0.0, 1.0), inside.astype(float)
+
+    def optimal_threshold(self, log_ratio: np.ndarray) -> np.ndarray:
+        return np.sign(log_ratio) * -np.expm1(-np.abs(log_ratio))
+
+
+class SquaredHingeMargin(BaseMargin):
+    """Squared hinge margin penalty function ``phi(z) = max(0, 1 - z) ** 2``.
+
+    It is the modified least squares of Rennie and Srebro [1]_ and the
+    ``squared_hinge`` of ``LinearSVC`` and ``SGDClassifier``. Its second
+    derivative, 2 below ``z = 1`` and 0 above, where the first vanishes, is the
+    generalized hessian of the Newton method of LIBLINEAR. It estimates no
+    probabilities.
+
+    References
+    ----------
+    .. [1] J. D. M. Rennie and N. Srebro, "Loss functions for preference
+       levels: regression with discrete ordered labels", IJCAI Multidisciplinary
+       Workshop on Advances in Preference Handling, 2005.
+    """
+
+    name = "squared_hinge"
+
+    def phi(self, z: np.ndarray) -> np.ndarray:
+        return np.maximum(0.0, 1.0 - z) ** 2
+
+    def derivatives(self, z: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        return -2.0 * np.maximum(0.0, 1.0 - z), 2.0 * (z < 1.0)
+
+    def optimal_threshold(self, log_ratio: np.ndarray) -> np.ndarray:
+        return np.tanh(0.5 * log_ratio)
+
+
+_MARGINS = {
+    margin.name: margin
+    for margin in (
+        LogisticMargin(),
+        ExponentialMargin(),
+        SmoothHingeMargin(),
+        SquaredHingeMargin(),
+    )
+}
 
 
 def get_margin(margin: str | BaseMargin) -> BaseMargin:
@@ -191,7 +282,8 @@ def get_margin(margin: str | BaseMargin) -> BaseMargin:
 
     Parameters
     ----------
-    margin : {"logistic", "exponential"} or BaseMargin
+    margin : {"logistic", "exponential", "smooth_hinge", "squared_hinge"} or \
+            BaseMargin
         Margin penalty function as string. If a BaseMargin, it is returned as
         is.
 
