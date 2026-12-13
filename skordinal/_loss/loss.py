@@ -255,7 +255,9 @@ class _BaseThresholdLoss(BaseLoss):
         self, raw_prediction: np.ndarray, thresholds: np.ndarray
     ) -> np.ndarray:
         """Return the margin's estimate of ``P(Y <= k)`` at every threshold."""
-        return self.margin.cumproba(thresholds - raw_prediction[:, None])
+        return self.margin.cumproba(  # type: ignore[attr-defined]
+            thresholds - raw_prediction[:, None]
+        )
 
     @abstractmethod
     def _pairs(self, log_masses):
@@ -296,8 +298,9 @@ class AllThresholdLoss(_BaseThresholdLoss):
 
     Parameters
     ----------
-    margin : {"logistic", "exponential"} or BaseMargin, default="logistic"
-        Margin function ``phi``.
+    margin : {"logistic", "exponential", "smooth_hinge", "squared_hinge"} or \
+            BaseMargin, default="logistic"
+        Margin penalty function ``phi``.
 
     References
     ----------
@@ -365,8 +368,9 @@ class ImmediateThresholdLoss(_BaseThresholdLoss):
 
     Parameters
     ----------
-    margin : {"logistic", "exponential"} or BaseMargin, default="logistic"
-        Margin function ``phi``.
+    margin : {"logistic", "exponential", "smooth_hinge", "squared_hinge"} or \
+            BaseMargin, default="logistic"
+        Margin penalty function ``phi``.
 
     References
     ----------

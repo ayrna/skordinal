@@ -7,7 +7,7 @@ import pytest
 import scipy.optimize
 from numpy.testing import assert_allclose, assert_array_equal
 
-from skordinal._loss import AllThresholdLoss, ImmediateThresholdLoss
+from skordinal._loss import AllThresholdLoss, ImmediateThresholdLoss, get_margin
 from skordinal._loss.tests.test_margin import FORMULAS
 from skordinal.linear_model import LogisticAT, LogisticIT
 from skordinal.utils.extmath import (
@@ -285,7 +285,6 @@ def test_loss_on_specific_values(loss_cls, signs, margin):
             grad_f_ref[i] -= w[i] * s * formulas["dphi"](z)
             grad_t_ref[k] += w[i] * s * formulas["dphi"](z)
             hess_ref[i] += w[i] * formulas["d2phi"](z)
-    cumproba_ref = np.vectorize(formulas["cumproba"])(thresholds - f[:, None])
     loss = loss_cls(margin)
 
     value, grad_f, grad_t = loss.loss_gradient(y, f, thresholds, w)
@@ -295,7 +294,9 @@ def test_loss_on_specific_values(loss_cls, signs, margin):
     assert_allclose(grad_f, grad_f_ref, rtol=1e-12)
     assert_allclose(grad_t, grad_t_ref, rtol=1e-12)
     assert_allclose(hess, hess_ref, rtol=1e-12)
-    assert_allclose(loss.predict_cumproba(f, thresholds), cumproba_ref, rtol=1e-12)
+    if loss.margin.is_probabilistic:
+        cumproba_ref = np.vectorize(formulas["cumproba"])(thresholds - f[:, None])
+        assert_allclose(loss.predict_cumproba(f, thresholds), cumproba_ref, rtol=1e-12)
 
 
 @pytest.mark.parametrize("n_classes", [3, 6])
@@ -311,7 +312,7 @@ def test_pav(n_classes, seed, margin):
     theta = ImmediateThresholdLoss(margin).fit_intercept_only(y, n_classes, w)
 
     counts = np.bincount(y, w, n_classes)
-    optimal_threshold = FORMULAS[margin]["optimal_threshold"]
+    optimal_threshold = get_margin(margin).optimal_threshold
     assert_allclose(
         theta, naive_pav(counts[:-1], counts[1:], optimal_threshold), rtol=1e-10
     )
@@ -342,7 +343,7 @@ def test_empty_classes(loss, missing, how):
         theta = loss.fit_intercept_only(y, 5, w)
 
     assert np.all(np.isfinite(theta)) and np.all(np.diff(theta) >= 0.0)
-    expected = naive_pav(num, den, FORMULAS[loss.margin.name]["optimal_threshold"])
+    expected = naive_pav(num, den, loss.margin.optimal_threshold)
     assert_allclose(theta, expected, rtol=1e-10)
 
 
@@ -356,7 +357,8 @@ def test_two_classes(margin):
     for a, b in zip(at.loss_gradient(*args), it.loss_gradient(*args)):
         assert_allclose(a, b, rtol=1e-12)
     assert_allclose(at.gradient_hessian(*args), it.gradient_hessian(*args), rtol=1e-12)
-    assert_allclose(
-        at.predict_proba(f, thresholds), it.predict_proba(f, thresholds), rtol=1e-12
-    )
+    if at.margin.is_probabilistic:
+        assert_allclose(
+            at.predict_proba(f, thresholds), it.predict_proba(f, thresholds), rtol=1e-12
+        )
     assert_allclose(at.fit_intercept_only(y, 2, w), it.fit_intercept_only(y, 2, w))

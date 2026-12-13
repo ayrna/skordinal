@@ -14,6 +14,8 @@ from skordinal._loss.margin import (
     BaseMargin,
     ExponentialMargin,
     LogisticMargin,
+    SmoothHingeMargin,
+    SquaredHingeMargin,
     get_margin,
 )
 
@@ -30,6 +32,8 @@ __all__ = [
     "LogitLink",
     "LoglogLink",
     "ProbitLink",
+    "SmoothHingeMargin",
+    "SquaredHingeMargin",
     "get_link",
     "get_margin",
 ]
