@@ -19,7 +19,9 @@ skordinal that the documentation uses. For the terms shared with scikit-learn, s
 
    class position
       The index of a class in :term:`sklearn:classes_`, from 0 for the lowest class to
-      ``n_classes - 1`` for the highest.
+      ``n_classes - 1`` for the highest. The ``score`` of
+      :class:`~skordinal.base.OrdinalClassifierMixin` measures the errors between
+      class positions, not between label values.
 
    coding matrix
       The matrix of shape ``(n_classes, n_classes - 1)`` that defines an
