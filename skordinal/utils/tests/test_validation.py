@@ -3,13 +3,15 @@
 import numpy as np
 import pandas as pd
 import pytest
-from numpy.testing import assert_array_equal
+from numpy.testing import assert_allclose, assert_array_equal
 from sklearn.exceptions import DataConversionWarning
 
 from skordinal.utils.validation import (
     _check_classes,
+    _check_sample_weight,
     _encode,
     _is_numeric,
+    _weight_by_class,
     check_ordinal_targets,
     check_thresholds,
 )
@@ -272,3 +274,136 @@ def test_encode_rejects_unknown(y, classes, values):
     """A label that classes lacks raises instead of taking a neighbor's position."""
     with pytest.raises(ValueError, match=f"y contains values {values} not belonging"):
         _encode(y, classes=classes)
+
+
+@pytest.mark.parametrize(
+    "sample_weight, dtype, expected, expected_dtype",
+    [
+        pytest.param(None, None, [1.0, 1.0, 1.0], np.float64, id="none"),
+        pytest.param(0.5, None, [0.5, 0.5, 0.5], np.float64, id="scalar"),
+        pytest.param([1, 2, 3], None, [1.0, 2.0, 3.0], np.float64, id="int_list"),
+        pytest.param(
+            np.array([1.0, 2.0, 3.0], dtype=np.float32),
+            None,
+            [1.0, 2.0, 3.0],
+            np.float32,
+            id="float32",
+        ),
+        pytest.param(None, np.int64, [1.0, 1.0, 1.0], np.float64, id="int_dtype"),
+        pytest.param(
+            [1, 2, 3], np.float32, [1.0, 2.0, 3.0], np.float32, id="to_float32"
+        ),
+    ],
+)
+def test_check_sample_weight_accepts(sample_weight, dtype, expected, expected_dtype):
+    """None, a scalar or one weight per sample give a float array of the weights."""
+    weights = _check_sample_weight(sample_weight, np.zeros((3, 2)), dtype=dtype)
+
+    assert weights.dtype == expected_dtype
+    assert_array_equal(weights, expected)
+
+
+@pytest.mark.parametrize(
+    "sample_weight, kwargs, match",
+    [
+        pytest.param([[1.0, 2.0, 3.0]], {}, "got 2D array", id="2d"),
+        pytest.param(
+            [1.0, 2.0],
+            {},
+            r"sample_weight.shape == \(2,\), expected \(3,\)!",
+            id="short",
+        ),
+        pytest.param([0.0, 0.0, 0.0], {}, "at least one non-zero", id="all_zero"),
+        pytest.param(0, {}, "at least one non-zero", id="zero_scalar"),
+        pytest.param(
+            [1.0, -1.0, 1.0],
+            {"ensure_non_negative": True},
+            "Negative values in data passed to `sample_weight`",
+            id="negative",
+        ),
+    ],
+)
+def test_check_sample_weight_rejects(sample_weight, kwargs, match):
+    """Weights of the wrong shape, all zero, or negative when forbidden raise."""
+    with pytest.raises(ValueError, match=match):
+        _check_sample_weight(sample_weight, np.zeros((3, 2)), **kwargs)
+
+
+def test_weight_by_class_zero_weight_class():
+    """Balanced weights keep a class whose samples all weigh zero at zero."""
+    weights = _weight_by_class(
+        "balanced",
+        np.array([0, 1, 2]),
+        np.array([0, 0, 1, 2]),
+        np.array([1.0, 1.0, 0.0, 2.0]),
+    )
+
+    assert_allclose(weights, [2 / 3, 2 / 3, 0.0, 4 / 3])
+
+
+@pytest.mark.parametrize(
+    "class_weight, classes, expected",
+    [
+        pytest.param(
+            {"low": 1.0, 1: 2.0, "high": 3.0},
+            np.array(["low", 1, "high"], dtype=object),
+            [3.0, 0.5, 2.0, 4.0],
+            id="mixed_types",
+        ),
+        pytest.param(
+            {0.5: 1.0, 1.5: 2.0, 2.5: 3.0},
+            np.array([0.5, 1.5, 2.5]),
+            [3.0, 0.5, 2.0, 4.0],
+            id="floats",
+        ),
+        pytest.param({0: 3.0}, np.array([0, 1, 2]), [1.0, 1.5, 1.0, 2.0], id="lacking"),
+        pytest.param(None, np.array([0, 1, 2]), [1.0, 0.5, 1.0, 2.0], id="none"),
+    ],
+)
+def test_weight_by_class_dict(class_weight, classes, expected):
+    """None keeps the weights, and a dict weighs each class by its key or by one."""
+    weights = _weight_by_class(
+        class_weight, classes, np.array([2, 0, 1, 1]), np.array([1.0, 0.5, 1.0, 2.0])
+    )
+
+    assert_array_equal(weights, expected)
+
+
+@pytest.mark.parametrize(
+    "class_weight, sample_weight, match",
+    [
+        pytest.param(
+            {"low": 1.0, "extra": 2.0},
+            np.ones(3),
+            r"The classes, \[1, 'high'\], are not in class_weight$",
+            id="missing_classes",
+        ),
+        pytest.param(
+            {"low": -1.0},
+            np.ones(3),
+            r"class_weight must be finite and non-negative; got -1.0 for class 'low'.",
+            id="negative",
+        ),
+        pytest.param(
+            {"low": "a"},
+            np.ones(3),
+            r"class_weight must be finite and non-negative; got 'a' for class 'low'.",
+            id="not_a_number",
+        ),
+        pytest.param(
+            {"low": 1.0},
+            np.array([0.0, 0.0, 0.0]),
+            "Sample weights must contain at least one non-zero number.",
+            id="all_zero",
+        ),
+    ],
+)
+def test_weight_by_class_rejects(class_weight, sample_weight, match):
+    """Missing classes, invalid class weights or all weights at zero raise."""
+    with pytest.raises(ValueError, match=match):
+        _weight_by_class(
+            class_weight,
+            np.array(["low", 1, "high"], dtype=object),
+            np.array([0, 1, 2]),
+            sample_weight,
+        )
