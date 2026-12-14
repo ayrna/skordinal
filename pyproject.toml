@@ -7,7 +7,7 @@ name = "skordinal"
 version = "0.2.0"
 description = "Ordinal classification for Python, scikit-learn compatible"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "BSD-3-Clause"
 license-files = ["LICENSE"]
 authors = [
@@ -32,19 +32,19 @@ classifiers = [
     "Programming Language :: C",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Software Development :: Libraries",
 ]
 dependencies = [
-    "scikit-learn>=1.6",
-    "numpy>=1.23",
-    "pandas>=1.5",
-    "scipy>=1.10",
+    "scikit-learn>=1.8",
+    "numpy>=2.3",
+    "pandas>=2.3",
+    "scipy>=1.15",
     "joblib>=1.3",
 ]
 
@@ -52,12 +52,15 @@ dependencies = [
 progress = [
     "tqdm>=4.66",
 ]
+xgboost = [
+    "xgboost>=3.0",
+]
 dev = [
-    "skordinal[progress]",
+    "skordinal[progress,xgboost]",
     "pytest>=7.0",
     "pytest-cov",
     "pytest-xdist[psutil]",
-    "pytest-benchmark",
+    "mpmath",
     "ruff>=0.4",
     "mypy>=1.9",
     "pre-commit",
@@ -91,76 +94,80 @@ namespaces = false
 
 [tool.setuptools]
 ext-modules = [
-    {name = "skordinal.classifiers._libsvmrank", language = "c++", sources = [
-            "skordinal/classifiers/src/libsvmrank/python/svm-module.cpp",
-            "skordinal/classifiers/src/libsvmrank/python/svm-train.cpp",
-            "skordinal/classifiers/src/libsvmrank/python/svm-predict.cpp",
-            "skordinal/classifiers/src/libsvmrank/python/svm-model-python.cpp",
-            "skordinal/classifiers/src/libsvmrank/python/svm.cpp",
+    {name = "skordinal.svm._libsvmrank", language = "c++", sources = [
+            "skordinal/svm/src/libsvmrank/python/svm-module.cpp",
+            "skordinal/svm/src/libsvmrank/python/svm-train.cpp",
+            "skordinal/svm/src/libsvmrank/python/svm-predict.cpp",
+            "skordinal/svm/src/libsvmrank/python/svm-model-python.cpp",
+            "skordinal/svm/src/libsvmrank/python/svm.cpp",
         ], extra-compile-args = ["-Wno-unused-result"]},
-    {name = "skordinal.classifiers._libsvor", language = "c", sources = [
-            "skordinal/classifiers/src/svor/svor_module.c",
-            "skordinal/classifiers/src/svor/svor_train.c",
-            "skordinal/classifiers/src/svor/svor_predict.c",
-            "skordinal/classifiers/src/svor/alphas.c",
-            "skordinal/classifiers/src/svor/cachelist.c",
-            "skordinal/classifiers/src/svor/datalist.c",
-            "skordinal/classifiers/src/svor/def_settings.c",
-            "skordinal/classifiers/src/svor/loadfile.c",
-            "skordinal/classifiers/src/svor/ordinal_takestep.c",
-            "skordinal/classifiers/src/svor/setandfi.c",
-            "skordinal/classifiers/src/svor/smo_kernel.c",
-            "skordinal/classifiers/src/svor/smo_routine.c",
-            "skordinal/classifiers/src/svor/smo_settings.c",
-            "skordinal/classifiers/src/svor/smo_timer.c",
-            "skordinal/classifiers/src/svor/svc_predict.c",
-            "skordinal/classifiers/src/svor/smo_model_python.c",
-            "skordinal/classifiers/src/svor/smo_loadproblem_python.c",
-            "skordinal/classifiers/src/svor/smo_routine_python.c",
+    {name = "skordinal.svm._libsvor", language = "c", sources = [
+            "skordinal/svm/src/svor/svor_module.c",
+            "skordinal/svm/src/svor/svor_train.c",
+            "skordinal/svm/src/svor/svor_predict.c",
+            "skordinal/svm/src/svor/alphas.c",
+            "skordinal/svm/src/svor/cachelist.c",
+            "skordinal/svm/src/svor/datalist.c",
+            "skordinal/svm/src/svor/def_settings.c",
+            "skordinal/svm/src/svor/loadfile.c",
+            "skordinal/svm/src/svor/ordinal_takestep.c",
+            "skordinal/svm/src/svor/setandfi.c",
+            "skordinal/svm/src/svor/smo_kernel.c",
+            "skordinal/svm/src/svor/smo_routine.c",
+            "skordinal/svm/src/svor/smo_settings.c",
+            "skordinal/svm/src/svor/smo_timer.c",
+            "skordinal/svm/src/svor/svc_predict.c",
+            "skordinal/svm/src/svor/smo_model_python.c",
+            "skordinal/svm/src/svor/smo_loadproblem_python.c",
+            "skordinal/svm/src/svor/smo_routine_python.c",
         ], extra-compile-args = ["-Wno-unused-result", "-ffp-contract=off", "-fvisibility=hidden"], libraries = ["m"]},
-    {name = "skordinal.classifiers._orensemble", language = "c++", sources = [
-            "skordinal/classifiers/src/orensemble/python/orensemble-module.cpp",
-            "skordinal/classifiers/src/orensemble/python/orensemble-model-python.cpp",
-            "skordinal/classifiers/src/orensemble/python/boostrank-train.cpp",
-            "skordinal/classifiers/src/orensemble/python/boostrank-predict.cpp",
-            "skordinal/classifiers/src/orensemble/python/train-functions.cpp",
-            "skordinal/classifiers/src/orensemble/orensemble/aggrank.cpp",
-            "skordinal/classifiers/src/orensemble/orensemble/orboost.cpp",
-            "skordinal/classifiers/src/orensemble/orensemble/rankboost.cpp",
-            "skordinal/classifiers/src/orensemble/orensemble/softperc.cpp",
-            "skordinal/classifiers/src/orensemble/python/lemga-20060516/lemga/aggregating.cpp",
-            "skordinal/classifiers/src/orensemble/python/lemga-20060516/lemga/feedforwardnn.cpp",
-            "skordinal/classifiers/src/orensemble/python/lemga-20060516/lemga/kernel.cpp",
-            "skordinal/classifiers/src/orensemble/python/lemga-20060516/lemga/learnmodel.cpp",
-            "skordinal/classifiers/src/orensemble/python/lemga-20060516/lemga/nnlayer.cpp",
-            "skordinal/classifiers/src/orensemble/python/lemga-20060516/lemga/object.cpp",
-            "skordinal/classifiers/src/orensemble/python/lemga-20060516/lemga/perceptron.cpp",
-            "skordinal/classifiers/src/orensemble/python/lemga-20060516/lemga/stump.cpp",
-            "skordinal/classifiers/src/orensemble/python/lemga-20060516/lemga/utility.cpp",
-            "skordinal/classifiers/src/orensemble/python/lemga-20060516/lemga/svm.cpp",
-            "skordinal/classifiers/src/orensemble/python/lemga-20060516/lemga/quickfun.c",
-            "skordinal/classifiers/src/orensemble/python/lemga-20060516/lemga/random.c",
-            "skordinal/classifiers/src/orensemble/python/libsvm-2.81/svm.cpp",
+    {name = "skordinal.ensemble._orensemble", language = "c++", sources = [
+            "skordinal/ensemble/src/orensemble/python/orensemble-module.cpp",
+            "skordinal/ensemble/src/orensemble/python/orensemble-model-python.cpp",
+            "skordinal/ensemble/src/orensemble/python/boostrank-train.cpp",
+            "skordinal/ensemble/src/orensemble/python/boostrank-predict.cpp",
+            "skordinal/ensemble/src/orensemble/python/train-functions.cpp",
+            "skordinal/ensemble/src/orensemble/orensemble/aggrank.cpp",
+            "skordinal/ensemble/src/orensemble/orensemble/orboost.cpp",
+            "skordinal/ensemble/src/orensemble/orensemble/rankboost.cpp",
+            "skordinal/ensemble/src/orensemble/orensemble/softperc.cpp",
+            "skordinal/ensemble/src/orensemble/python/lemga-20060516/lemga/aggregating.cpp",
+            "skordinal/ensemble/src/orensemble/python/lemga-20060516/lemga/feedforwardnn.cpp",
+            "skordinal/ensemble/src/orensemble/python/lemga-20060516/lemga/kernel.cpp",
+            "skordinal/ensemble/src/orensemble/python/lemga-20060516/lemga/learnmodel.cpp",
+            "skordinal/ensemble/src/orensemble/python/lemga-20060516/lemga/nnlayer.cpp",
+            "skordinal/ensemble/src/orensemble/python/lemga-20060516/lemga/object.cpp",
+            "skordinal/ensemble/src/orensemble/python/lemga-20060516/lemga/perceptron.cpp",
+            "skordinal/ensemble/src/orensemble/python/lemga-20060516/lemga/stump.cpp",
+            "skordinal/ensemble/src/orensemble/python/lemga-20060516/lemga/utility.cpp",
+            "skordinal/ensemble/src/orensemble/python/lemga-20060516/lemga/svm.cpp",
+            "skordinal/ensemble/src/orensemble/python/lemga-20060516/lemga/quickfun.c",
+            "skordinal/ensemble/src/orensemble/python/lemga-20060516/lemga/random.c",
+            "skordinal/ensemble/src/orensemble/python/libsvm-2.81/svm.cpp",
         ], include-dirs = [
-            "skordinal/classifiers/src/orensemble/orensemble",
-            "skordinal/classifiers/src/orensemble/python",
-            "skordinal/classifiers/src/orensemble/python/lemga-20060516/lemga",
-            "skordinal/classifiers/src/orensemble/python/libsvm-2.81",
+            "skordinal/ensemble/src/orensemble/orensemble",
+            "skordinal/ensemble/src/orensemble/python",
+            "skordinal/ensemble/src/orensemble/python/lemga-20060516/lemga",
+            "skordinal/ensemble/src/orensemble/python/libsvm-2.81",
         ], extra-compile-args = ["-Wno-unused-result", "-Wno-deprecated-declarations", "-Wno-write-strings", "-fvisibility=hidden"]}
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["skordinal"]
-addopts = ["--color=yes", "--import-mode=importlib", "-m", "not network"]
+addopts = [
+    "--color=yes",
+    "--import-mode=importlib",
+    "-m",
+    "not network",
+    "--doctest-modules",
+]
 markers = [
-    "slow: benchmarks and long-running tests",
-    "integration: end-to-end sklearn pipeline integration",
     "network: tests that require a live internet connection",
 ]
 
 [tool.ruff]
 line-length = 88
-target-version = "py310"
+target-version = "py311"
 exclude = [
     ".eggs",
     ".git",
@@ -168,7 +175,7 @@ exclude = [
     "__pycache__",
     "build",
     "dist",
-    "skordinal/classifiers/src/libsvmrank/",
+    "skordinal/svm/src/libsvmrank/",
 ]
 
 [tool.ruff.lint]
@@ -181,10 +188,10 @@ ignore = ["E501"]
 "examples/**" = ["E402"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 ignore_missing_imports = true
 allow_redefinition = true
-exclude = ["skordinal/classifiers/src/libsvmrank/", "skordinal/classifiers/src/svor/"]
+exclude = ["skordinal/svm/src/libsvmrank/", "skordinal/svm/src/svor/"]
 
 [tool.check-sdist]
 git-only = [
@@ -195,15 +202,15 @@ git-only = [
     "docs/**",
     "examples/**",
     "skordinal/**/tests/**",
-    "skordinal/classifiers/src/libsvmrank/grid.py",
-    "skordinal/classifiers/src/libsvmrank/svm-predict.c",
-    "skordinal/classifiers/src/libsvmrank/svm-train.c",
-    "skordinal/classifiers/src/libsvmrank/svm.cpp",
-    "skordinal/classifiers/src/libsvmrank/Makefile",
-    "skordinal/classifiers/src/libsvmrank/README",
-    "skordinal/classifiers/src/libsvmrank/python/setup.py",
-    "skordinal/classifiers/src/libsvmrank/python/makefile",
-    "skordinal/classifiers/src/svor/README.svorex",
-    "skordinal/classifiers/src/orensemble/python/lemga-20060516/lemga/LEMGA.dox",
-    "skordinal/classifiers/src/orensemble/python/lemga-20060516/lemga/Makefile",
+    "skordinal/svm/src/libsvmrank/grid.py",
+    "skordinal/svm/src/libsvmrank/svm-predict.c",
+    "skordinal/svm/src/libsvmrank/svm-train.c",
+    "skordinal/svm/src/libsvmrank/svm.cpp",
+    "skordinal/svm/src/libsvmrank/Makefile",
+    "skordinal/svm/src/libsvmrank/README",
+    "skordinal/svm/src/libsvmrank/python/setup.py",
+    "skordinal/svm/src/libsvmrank/python/makefile",
+    "skordinal/svm/src/svor/README.svorex",
+    "skordinal/ensemble/src/orensemble/python/lemga-20060516/lemga/LEMGA.dox",
+    "skordinal/ensemble/src/orensemble/python/lemga-20060516/lemga/Makefile",
 ]

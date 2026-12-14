@@ -16,6 +16,13 @@ Progress bars during a benchmark run need one optional extra::
 
    pip install "skordinal[progress]"
 
+``OrdinalXGBClassifier`` needs another, with the XGBoost engine::
+
+   pip install "skordinal[xgboost]"
+
+On macOS, XGBoost also needs the OpenMP runtime, installed with
+``brew install libomp``.
+
 For a development install, in editable mode and with every optional
 dependency::
 
@@ -32,7 +39,7 @@ classifier, and evaluates it with two ordinal metrics::
    from sklearn.model_selection import train_test_split
 
    from skordinal.datasets import load_era
-   from skordinal.classifiers import POM
+   from skordinal.linear_model import POM
    from skordinal.metrics import mean_absolute_error, weighted_kappa
 
    X, y = load_era(return_X_y=True)

@@ -20,21 +20,27 @@ See :doc:`getting_started` to install it and fit the first model, then
 At a glance
 -----------
 
-**Thirteen ordinal classifiers**: threshold models
-(:class:`~skordinal.classifiers.POM`,
-:class:`~skordinal.classifiers.LogisticAT`,
-:class:`~skordinal.classifiers.LogisticIT`), neural networks
-(:class:`~skordinal.classifiers.NNPOM`,
-:class:`~skordinal.classifiers.NNOP`,
-:class:`~skordinal.classifiers.ELMOP`), kernel discriminants
-(:class:`~skordinal.classifiers.KDLOR`), support vector machines
-(:class:`~skordinal.classifiers.REDSVM`,
-:class:`~skordinal.classifiers.SVOR`), boosting
-(:class:`~skordinal.classifiers.ORBoost`) and three meta-estimators
-(:class:`~skordinal.classifiers.OrdinalDecomposition`,
-:class:`~skordinal.classifiers.RegressorWrapper`,
-:class:`~skordinal.classifiers.CostSensitiveWrapper`) that build an ordinal
-classifier out of an ordinary one.
+**Nineteen ordinal classifiers**: threshold models
+(:class:`~skordinal.linear_model.POM`,
+:class:`~skordinal.linear_model.LogisticAT`,
+:class:`~skordinal.linear_model.LogisticIT`), neural networks
+(:class:`~skordinal.neural_network.NNPOM`,
+:class:`~skordinal.neural_network.NNOP`,
+:class:`~skordinal.neural_network.ELMOP`,
+:class:`~skordinal.neural_network.MLPCLMClassifier`,
+:class:`~skordinal.neural_network.MLPSoftmaxClassifier`,
+:class:`~skordinal.neural_network.MLPTriangularClassifier`), kernel discriminants
+(:class:`~skordinal.discriminant_analysis.KDLOR`), support vector machines
+(:class:`~skordinal.svm.REDSVM`,
+:class:`~skordinal.svm.SVOR`), boosting
+(:class:`~skordinal.ensemble.ORBoost`,
+:class:`~skordinal.ensemble.OrdinalXGBClassifier`), a projection-based
+ensemble (:class:`~skordinal.reduction.OPBE`) and four meta-estimators
+(:class:`~skordinal.ensemble.EBANO`,
+:class:`~skordinal.reduction.OrdinalDecompositionClassifier`,
+:class:`~skordinal.reduction.RegressionClassifier`,
+:class:`~skordinal.reduction.CostSensitiveClassifier`) that combine ordinal
+classifiers or build one from an ordinary estimator.
 
 **Fourteen metrics** spanning the ways an ordinal prediction can be judged:
 distance to the true class (MAE, AMAE, MMAE), exact and off-by-one accuracy
@@ -56,3 +62,4 @@ model, dataset and resample and writes the aggregated results to disk.
    getting_started
    auto_examples/index
    api/index
+   glossary

@@ -4,8 +4,8 @@ from sklearn.calibration import CalibratedClassifierCV
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 
-from skordinal.classifiers import OrdinalDecomposition
 from skordinal.experiments import ModelConfig
+from skordinal.reduction import OrdinalDecompositionClassifier
 
 RECIPE = {
     "datasets": ["balance_scale"],
@@ -21,9 +21,9 @@ RECIPE = {
     "tuning_metric": "neg_mean_absolute_error",
     "models": {
         "SVMOP": ModelConfig(
-            OrdinalDecomposition(
+            OrdinalDecompositionClassifier(
                 estimator=CalibratedClassifierCV(estimator=SVC(), ensemble=False),
-                decomposition="ordered_partitions",
+                decomposition="cumulative",
                 decision_method="frank_hall",
             ),
             param_grid={

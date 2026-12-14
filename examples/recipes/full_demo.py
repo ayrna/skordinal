@@ -5,8 +5,16 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 
-from skordinal.classifiers import REDSVM, SVOR, OrdinalDecomposition
+from skordinal.ensemble import EBANO
 from skordinal.experiments import ModelConfig
+from skordinal.linear_model import LogisticAT, LogisticIT
+from skordinal.neural_network import (
+    MLPCLMClassifier,
+    MLPSoftmaxClassifier,
+    MLPTriangularClassifier,
+)
+from skordinal.reduction import OrdinalDecompositionClassifier
+from skordinal.svm import REDSVM, SVOR
 
 RECIPE = {
     "datasets": ["balance_scale", "era", "swd"],
@@ -30,9 +38,9 @@ RECIPE = {
             },
         ),
         "SVMOP": ModelConfig(
-            OrdinalDecomposition(
+            OrdinalDecompositionClassifier(
                 estimator=CalibratedClassifierCV(estimator=SVC(), ensemble=False),
-                decomposition="ordered_partitions",
+                decomposition="cumulative",
                 decision_method="frank_hall",
             ),
             param_grid={
@@ -41,12 +49,12 @@ RECIPE = {
             },
         ),
         "LR": ModelConfig(
-            OrdinalDecomposition(
+            OrdinalDecompositionClassifier(
                 estimator=LogisticRegression(),
                 decision_method="exponential_loss",
             ),
             param_grid={
-                "decomposition": ["ordered_partitions", "one_vs_next"],
+                "decomposition": ["cumulative", "adjacent"],
                 "estimator__C": [0.01, 0.1, 1, 10],
             },
         ),
@@ -67,6 +75,48 @@ RECIPE = {
                 "C": [0.1, 1, 10],
                 "gamma": [0.1, 1, 10],
                 "constraints": ["explicit", "implicit"],
+            },
+        ),
+        "MLPSoftmax": ModelConfig(
+            MLPSoftmaxClassifier(random_state=42),
+            param_grid={
+                "n_hidden_units": [10, 20],
+                "alpha": [0.001, 0.01],
+                "max_iter": [500, 1000],
+            },
+        ),
+        "EBANO": ModelConfig(
+            EBANO(
+                [("at", LogisticAT()), ("it", LogisticIT())],
+                cv=3,
+                n_iter=200,
+                random_state=0,
+            ),
+            param_grid={
+                "at__alpha": [0.01, 0.1, 1.0],
+                "it__alpha": [0.01, 0.1, 1.0],
+                "n_iter": [200, 300],
+            },
+        ),
+        "MLP-CLM": ModelConfig(
+            MLPCLMClassifier(random_state=42),
+            param_grid={
+                "n_hidden_layers": [1, 2],
+                "n_hidden_units": [10, 20],
+                "alpha": [0.001, 0.01],
+                "max_iter": [500, 1000, 2000],
+            },
+        ),
+        "MLPTriangular": ModelConfig(
+            MLPTriangularClassifier(random_state=42),
+            param_grid={
+                "activation": ["relu", "tanh"],
+                "n_hidden_layers": [1, 2],
+                "n_hidden_units": [10, 20],
+                "alpha2": [0.01, 0.05, 0.1],
+                "eta": [0.5, 1.0],
+                "alpha": [0.001, 0.01],
+                "max_iter": [500, 1000, 2000],
             },
         ),
     },
