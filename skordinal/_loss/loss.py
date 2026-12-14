@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 
 import numpy as np
 
+from skordinal._loss.link import BaseLink, get_link
 from skordinal._loss.margin import BaseMargin, get_margin
 from skordinal.utils.extmath import cumproba_to_proba
 
@@ -37,9 +38,10 @@ class BaseLoss(ABC):
 
     Attributes
     ----------
-    decision : {"threshold"}
-        Rule of ``predict``, ``"threshold"`` for the class whose index is the
-        number of thresholds that the projection exceeds.
+    decision : {"mode", "threshold"}
+        Rule of ``predict``, ``"mode"`` for the most probable class or
+        ``"threshold"`` for the class whose index is the number of thresholds
+        that the projection exceeds.
 
     is_convex : bool
         Whether the loss is convex in the margins of each sample.
@@ -62,7 +64,7 @@ class BaseLoss(ABC):
     @property
     @abstractmethod
     def decision(self) -> str:
-        """Rule of ``predict``, ``"threshold"``."""
+        """Rule of ``predict``, ``"mode"`` or ``"threshold"``."""
 
     @property
     @abstractmethod
@@ -250,6 +252,30 @@ def _margins(raw_prediction, thresholds):
     return thresholds - raw_prediction.reshape(len(raw_prediction), -1)
 
 
+def _class_masses(y_true, n_classes, sample_weight):
+    """Return the weighted class counts, half the mean positive weight if empty."""
+    counts = np.bincount(y_true, sample_weight, n_classes).astype(np.float64)
+    n_weighted = (
+        len(y_true) if sample_weight is None else np.count_nonzero(sample_weight)
+    )
+    # An empty class weighs half a mean sample, so no frequency is 0 or 1
+    counts[counts == 0.0] = 0.5 * counts.sum() / n_weighted
+    return counts
+
+
+def _link_of_share(link, part, rest, whole):
+    """Return ``F^{-1}(part / whole)``, through ``rest`` where the share nears one.
+    ``rest`` is the mass of ``whole`` outside ``part``. Once it weighs less than
+    ``2**-26`` of the whole, the share has lost half its digits to rounding, and
+    below about ``1e-16`` it rounds to 1, so the value comes from the reflected
+    link ``G`` as ``-G^{-1}(rest / whole)``, since ``1 - F(t) = G(-t)``.
+    """
+    # Give both links the small rest where the share nears one, so neither meets 1
+    near_one = rest < 2.0**-26 * whole
+    share = np.where(near_one, rest, part) / whole
+    return np.where(near_one, -link.reflect().link(share), link.link(share))
+
+
 def _pav(log_num, log_den):
     """Return the log-ratios ``log(num[k] / den[k])`` pooled until non-decreasing.
     The masses are given in log scale. Pool adjacent violators merges a block
@@ -270,6 +296,15 @@ def _pav(log_num, log_den):
     for start, end, _, _, value in blocks:
         log_ratios[start : end + 1] = value
     return log_ratios
+
+
+def _projection_gradient(margin_gradient, raw_prediction):
+    """Return the gradient in ``raw_prediction`` from that in the margins.
+    A sample with a single projection sums it over the thresholds.
+    """
+    if raw_prediction.ndim == 1:
+        return -margin_gradient.sum(axis=1)
+    return -margin_gradient
 
 
 def _at(raw_prediction, rows, thresholds):
@@ -344,10 +379,6 @@ class _BaseThresholdLoss(BaseLoss):
                 _margins(raw_prediction, thresholds)
             )
 
-    @abstractmethod
-    def _pairs(self, log_masses):
-        """Return the log-masses on each side of every threshold."""
-
     def fit_intercept_only(
         self,
         y_true: np.ndarray,
@@ -382,14 +413,13 @@ class _BaseThresholdLoss(BaseLoss):
         thresholds : array of shape (n_classes - 1,)
             Thresholds of an intercept-only model.
         """
-        counts = np.bincount(y_true, sample_weight, n_classes).astype(np.float64)
-        n_weighted = (
-            len(y_true) if sample_weight is None else np.count_nonzero(sample_weight)
-        )
-        # An empty class weighs half a mean sample, so no frequency is 0 or 1
-        counts[counts == 0.0] = 0.5 * counts.sum() / n_weighted
+        counts = _class_masses(y_true, n_classes, sample_weight)
         log_num, log_den = self._pairs(np.log(counts))
         return self.margin.optimal_threshold(_pav(log_num, log_den))
+
+    @abstractmethod
+    def _pairs(self, log_masses):
+        """Return the log-masses on each side of every threshold."""
 
 
 class AllThresholdLoss(_BaseThresholdLoss):
@@ -440,10 +470,7 @@ class AllThresholdLoss(_BaseThresholdLoss):
         if sample_weight is not None:
             loss *= sample_weight
             g *= sample_weight[:, None]
-
-        # Sum over the thresholds the gradient of a sample with a single projection
-        gradient = -g.sum(axis=1) if raw_prediction.ndim == 1 else -g
-        return loss, gradient, g.sum(axis=0)
+        return loss, _projection_gradient(g, raw_prediction), g.sum(axis=0)
 
     def gradient_hessian(
         self,
@@ -564,3 +591,619 @@ class ImmediateThresholdLoss(_BaseThresholdLoss):
     def _pairs(self, log_masses):
         """Return the log-masses of the two classes adjacent to each threshold."""
         return log_masses[:-1], log_masses[1:]
+
+
+def _log_difference(link, upper, lower, hessian):
+    """Return ``log(F(upper) - F(lower))`` and its derivatives in both margins.
+    With ``G1 = F(upper) >= G2 = F(lower)``, ``u = G2 / G1`` and ``q = 1 - u``,
+    the difference is ``G1 * q`` and the outputs are its logarithm and the rates
+    ``F'(upper) / (G1 - G2)`` and ``F'(lower) / (G1 - G2)``, from the rates
+    ``r = F' / F`` as ``r1 / q`` and ``r2 * u / q``. With ``hessian`` they are
+    followed by the second derivative of ``-log(G1 - G2)`` along both margins
+    at once, ``(c2 * u - c1) / q + u * ((r1 - r2) / q) ** 2`` with ``c`` the
+    derivative of ``r``, a form that keeps its relative precision. An
+    infinite margin, the missing threshold of an end class or an overflow, has
+    ``F`` of 1 or 0 and vanishing derivatives. Where ``F(lower)`` is 0, also by
+    underflow, ``u`` is 0 and so is every term it scales, even where ``r`` or
+    ``c`` overflows.
+    """
+    # Evaluate log F at every margin and its rate where the margin is finite
+    finite_1, finite_2 = np.isfinite(upper), np.isfinite(lower)
+    t_1, t_2 = np.where(finite_1, upper, 0.0), np.where(finite_2, lower, 0.0)
+    log_1, log_2 = link.logcdf(upper), link.logcdf(lower)
+    rate_1, rate_2 = finite_1 * link.dlogcdf(t_1), finite_2 * link.dlogcdf(t_2)
+
+    # Take u as 0 where F(lower) is 0, and log(q) as log1p(-u) beyond a gap of log 2
+    lost = log_2 == -np.inf
+    with np.errstate(divide="ignore", invalid="ignore"):
+        gap = np.where(lost, np.inf, log_1 - log_2)
+        u, q = np.exp(-gap), -np.expm1(-gap)
+        log_q = np.where(gap > np.log(2.0), np.log1p(-u), np.log(q))
+
+    # Drop the lower rate where F(lower) is 0, even if it overflows
+    rate_2 = np.where(lost, 0.0, rate_2)
+    terms = [log_1 + log_q, rate_1 / q, rate_2 * u / q]
+    if not hessian:
+        return terms
+
+    # Drop there too the lower curvature and the upper rate, which u or sqrt(u) scale
+    curv_1, curv_2 = finite_1 * link.d2logcdf(t_1), finite_2 * link.d2logcdf(t_2)
+    curv_2, rate_1 = np.where(lost, 0.0, curv_2), np.where(lost, 0.0, rate_1)
+
+    # sqrt(u) goes inside the square, which would overflow where u is 0
+    spread = np.exp(-0.5 * gap) * (rate_1 - rate_2) / q
+    terms.append((curv_2 * u - curv_1) / q + spread**2)
+    return terms
+
+
+class HalfCumulativeLoss(BaseLoss):
+    """Half deviance loss of the cumulative model ``P(Y <= k) = F(eta_k)``.
+
+    The loss of a sample is ``-log(F(a) - F(b))``, with ``a`` and ``b`` the
+    margins of the thresholds above and below its class (``F(a) = 1`` in the
+    last class and ``F(b) = 0`` in the first). The probability ``F(a) - F(b)``
+    is evaluated in log space, without a floor, as ``F(a) * (1 - exp(-D))``
+    with ``D = log F(a) - log F(b)`` while ``b`` is below the median of ``F``,
+    and above it as the same product in ``1 - F``, with ``a`` and ``b``
+    swapped. The gradients come from the rates ``F' / F`` and ``F' / (1 - F)``
+    and the hessians from their derivatives, so they keep their relative
+    precision. With the logit link it is the negative log-likelihood of the
+    proportional odds model, which with two classes is scikit-learn's
+    ``HalfBinomialLoss`` of ``f - theta``.
+
+    Parameters
+    ----------
+    link : {"logit", "probit", "cloglog", "loglog", "cauchit"} or BaseLink, \
+            default="logit"
+        Link function, the inverse of ``F``.
+
+    Attributes
+    ----------
+    link : BaseLink
+        The link function.
+
+    References
+    ----------
+    .. [1] P. McCullagh, "Regression models for ordinal data", Journal of the
+       Royal Statistical Society, Series B, vol. 42, no. 2, pp. 109-142, 1980.
+    """
+
+    decision = "mode"
+
+    def __init__(self, link: str | BaseLink = "logit"):
+        self.link = get_link(link)
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}(link={self.link.name!r})"
+
+    @property
+    def is_convex(self) -> bool:
+        return self.link.is_log_concave
+
+    def loss_gradient(
+        self,
+        y_true: np.ndarray,
+        raw_prediction: np.ndarray,
+        thresholds: np.ndarray,
+        sample_weight: np.ndarray | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        # Weight the loss and the rates of both margins
+        log_proba, rate_a, rate_b = self._log_proba_derivatives(
+            y_true, raw_prediction, thresholds, hessian=False
+        )
+        loss = -log_proba
+        if sample_weight is not None:
+            loss *= sample_weight
+            rate_a, rate_b = rate_a * sample_weight, rate_b * sample_weight
+
+        # Send the upper rate to threshold y and the lower one to threshold y - 1
+        m = len(thresholds)
+        has_a, has_b = y_true < m, y_true > 0
+        threshold_gradient = np.bincount(
+            y_true[has_b] - 1, rate_b[has_b], m
+        ) - np.bincount(y_true[has_a], rate_a[has_a], m)
+
+        # Send both rates to the projection, at their thresholds if it has one each
+        if raw_prediction.ndim == 1:
+            return loss, rate_a - rate_b, threshold_gradient
+        gradient = np.zeros_like(raw_prediction)
+        gradient[has_a, y_true[has_a]] = rate_a[has_a]
+        gradient[has_b, y_true[has_b] - 1] = -rate_b[has_b]
+        return loss, gradient, threshold_gradient
+
+    def gradient_hessian(
+        self,
+        y_true: np.ndarray,
+        raw_prediction: np.ndarray,
+        thresholds: np.ndarray,
+        sample_weight: np.ndarray | None = None,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        _, rate_a, rate_b, hess = self._log_proba_derivatives(
+            y_true, raw_prediction, thresholds, hessian=True
+        )
+        grad = rate_a - rate_b
+        if sample_weight is not None:
+            grad *= sample_weight
+            hess *= sample_weight
+        return grad, hess
+
+    def predict_cumproba(
+        self, raw_prediction: np.ndarray, thresholds: np.ndarray
+    ) -> np.ndarray:
+        # Margins between extreme finite floats overflow to infinities, exact here
+        with np.errstate(over="ignore"):
+            return self.link.inverse(_margins(raw_prediction, thresholds))
+
+    def fit_intercept_only(
+        self,
+        y_true: np.ndarray,
+        n_classes: int,
+        sample_weight: np.ndarray | None = None,
+    ) -> np.ndarray:
+        """Compute the thresholds of an intercept-only model.
+
+        They are ``F^{-1}`` of the cumulative class frequencies.
+        A class without mass counts as half a sample of the mean positive weight,
+        so the thresholds are finite and depend on the weights only through
+        their ratios.
+
+        Parameters
+        ----------
+        y_true : array-like of shape (n_samples,)
+            Observed, true target values.
+
+        n_classes : int
+            The number of classes for classification. It is passed because a
+            class may have no sample.
+
+        sample_weight : None or array of shape (n_samples,)
+            Sample weights.
+
+        Returns
+        -------
+        thresholds : array of shape (n_classes - 1,)
+            Thresholds of an intercept-only model.
+        """
+        counts = _class_masses(y_true, n_classes, sample_weight)
+        above = np.cumsum(counts[::-1])[::-1][1:]
+        return _link_of_share(self.link, np.cumsum(counts)[:-1], above, counts.sum())
+
+    def _log_proba_derivatives(self, y_true, raw_prediction, thresholds, hessian):
+        """Return ``log P`` and the rates ``F' / P`` at ``a`` and ``b``.
+        With ``hessian`` the second derivative of the loss in ``f`` follows.
+        """
+        # Find the margins around each class, infinite beyond the end thresholds
+        padded = np.concatenate([[-np.inf], thresholds, [np.inf]])
+        rows, top = np.arange(len(y_true)), len(thresholds) - 1
+        a = padded[y_true + 1] - _at(raw_prediction, rows, np.minimum(y_true, top))
+        b = padded[y_true] - _at(raw_prediction, rows, np.maximum(y_true - 1, 0))
+
+        # Below the median, F(a) - F(b) relative to F(a)
+        below = b < self.link.link(0.5)
+        low, high = np.flatnonzero(below), np.flatnonzero(~below)
+        terms = np.empty((4 if hessian else 3, len(y_true)))
+        terms[:, low] = _log_difference(self.link, a[low], b[low], hessian)
+
+        # Above it, the reflected link at -b and -a, which swaps both margins
+        swapped = _log_difference(self.link.reflect(), -b[high], -a[high], hessian)
+        terms[:, high] = [swapped[i] for i in (0, 2, 1, 3)[: len(terms)]]
+        return terms
+
+
+class HalfSequentialLoss(BaseLoss):
+    """Half deviance loss of the sequential model ``P(Y = k | Y >= k) = F(eta_k)``.
+
+    This is the stopping ratio model. A sample of class ``y`` passes the
+    thresholds below its class and stops at threshold ``y``, so its loss is
+    ``-sum_{k < y} log(1 - F(eta_k)) - log F(eta_y)``, without the last term in
+    the last class, a sum of conditional binary losses, each in log space. The
+    continuation ratio ``P(Y > k | Y >= k) = F(-eta_k)`` is this loss with the
+    reflected link ``1 - F(-t)``, so with the logit, probit and cauchit links
+    both ratios are the same model. The thresholds are free, since each
+    conditional binary model has its own intercept.
+
+    Parameters
+    ----------
+    link : {"logit", "probit", "cloglog", "loglog", "cauchit"} or BaseLink, \
+            default="logit"
+        Link function, the inverse of ``F``.
+
+    Attributes
+    ----------
+    link : BaseLink
+        The link function.
+
+    References
+    ----------
+    .. [1] G. Tutz, "Sequential models in categorical regression",
+       Computational Statistics & Data Analysis, vol. 11, no. 3, pp. 275-295,
+       1991.
+    """
+
+    decision = "mode"
+    ordered_thresholds = False
+
+    def __init__(self, link: str | BaseLink = "logit"):
+        self.link = get_link(link)
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}(link={self.link.name!r})"
+
+    @property
+    def is_convex(self) -> bool:
+        return self.link.is_log_concave
+
+    def loss_gradient(
+        self,
+        y_true: np.ndarray,
+        raw_prediction: np.ndarray,
+        thresholds: np.ndarray,
+        sample_weight: np.ndarray | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        log_proba, rate = self._terms(y_true, raw_prediction, thresholds, (0, 1))
+        loss = -log_proba.sum(axis=1)
+        # Derivative of each term in eta, where deta/df = -1 and deta/dtheta = 1
+        g = -rate
+        if sample_weight is not None:
+            loss *= sample_weight
+            g *= sample_weight[:, None]
+        return loss, _projection_gradient(g, raw_prediction), g.sum(axis=0)
+
+    def gradient_hessian(
+        self,
+        y_true: np.ndarray,
+        raw_prediction: np.ndarray,
+        thresholds: np.ndarray,
+        sample_weight: np.ndarray | None = None,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        rate, curvature = self._terms(y_true, raw_prediction, thresholds, (1, 2))
+        grad, hess = rate.sum(axis=1), -curvature.sum(axis=1)
+        if sample_weight is not None:
+            grad *= sample_weight
+            hess *= sample_weight
+        return grad, hess
+
+    def predict_cumproba(
+        self, raw_prediction: np.ndarray, thresholds: np.ndarray
+    ) -> np.ndarray:
+        """Predict cumulative class probabilities.
+
+        They are ``1 - prod_{j <= k} (1 - F(eta_j))``.
+
+        Parameters
+        ----------
+        raw_prediction : array of shape (n_samples,) or (n_samples, n_classes - 1)
+            Raw prediction values (in link space).
+
+        thresholds : array of shape (n_classes - 1,)
+            Thresholds on the projection that separate consecutive classes.
+
+        Returns
+        -------
+        cumproba : array of shape (n_samples, n_classes - 1)
+            Probability that each sample belongs to class ``k`` or a lower one,
+            in column ``k``.
+        """
+        # Margins between extreme finite floats overflow to infinities, exact here
+        with np.errstate(over="ignore"):
+            log_sf = self.link.logsf(_margins(raw_prediction, thresholds))
+        return -np.expm1(np.cumsum(log_sf, axis=1))
+
+    def fit_intercept_only(
+        self,
+        y_true: np.ndarray,
+        n_classes: int,
+        sample_weight: np.ndarray | None = None,
+    ) -> np.ndarray:
+        """Compute the thresholds of an intercept-only model.
+
+        They are ``F^{-1}`` of the stopping frequency at each threshold.
+        A class without mass counts as half a sample of the mean positive weight,
+        so the thresholds are finite and depend on the weights only through
+        their ratios.
+
+        Parameters
+        ----------
+        y_true : array-like of shape (n_samples,)
+            Observed, true target values.
+
+        n_classes : int
+            The number of classes for classification. It is passed because a
+            class may have no sample.
+
+        sample_weight : None or array of shape (n_samples,)
+            Sample weights.
+
+        Returns
+        -------
+        thresholds : array of shape (n_classes - 1,)
+            Thresholds of an intercept-only model.
+        """
+        counts = _class_masses(y_true, n_classes, sample_weight)
+        at_risk = np.cumsum(counts[::-1])[::-1]
+        return _link_of_share(self.link, counts[:-1], at_risk[1:], at_risk[:-1])
+
+    def _terms(self, y_true, raw_prediction, thresholds, orders):
+        """Return derivatives of the given orders of each conditional log-probability.
+        Entry ``(i, k)`` is the event of sample ``i`` at threshold ``k``,
+        passing it below the class and stopping at it at the class, and it is 0
+        above the class, where there is no event.
+        """
+        # Find the margins of the thresholds passed and of those stopped at
+        eta = _margins(raw_prediction, thresholds)
+        steps = np.arange(len(thresholds))
+        passed = np.flatnonzero(y_true[:, None] > steps)
+        stopped = np.flatnonzero(y_true[:, None] == steps)
+        eta_passed, eta_stopped = eta.ravel()[passed], eta.ravel()[stopped]
+
+        # Evaluate each side only where it applies
+        link = self.link
+        functions = [
+            (link.logsf, link.logcdf),
+            (link.dlogsf, link.dlogcdf),
+            (link.d2logsf, link.d2logcdf),
+        ]
+        terms = np.zeros((len(orders), eta.size))
+        for term, order in zip(terms, orders):
+            term[passed] = functions[order][0](eta_passed)
+            term[stopped] = functions[order][1](eta_stopped)
+        return terms.reshape(len(orders), *eta.shape)
+
+
+class HalfAdjacentLoss(BaseLoss):
+    """Half deviance loss of the adjacent categories model.
+
+    The model is ``P(Y = k | k <= Y <= k + 1) = F(eta_k)``, so the probability
+    of class ``j`` is proportional to
+    ``prod_{k < j} (1 - F(eta_k)) * prod_{k >= j} F(eta_k)``, whose logarithm
+    is a sum of log-probabilities without cancellation, and the loss is
+    ``-log P(Y = y)``. With the logit link the log-probabilities are
+    ``j * f - sum_{k < j} theta_k`` up to a constant, a multinomial logit
+    restricted to ordered classes and the only convex case. The thresholds are
+    free, since every ratio has its own intercept.
+
+    Parameters
+    ----------
+    link : {"logit", "probit", "cloglog", "loglog", "cauchit"} or BaseLink, \
+            default="logit"
+        Link function, the inverse of ``F``.
+
+    Attributes
+    ----------
+    link : BaseLink
+        The link function.
+
+    References
+    ----------
+    .. [1] A. Agresti, "Analysis of Ordinal Categorical Data", 2nd ed., Wiley,
+       2010.
+    """
+
+    decision = "mode"
+    ordered_thresholds = False
+
+    def __init__(self, link: str | BaseLink = "logit"):
+        self.link = get_link(link)
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}(link={self.link.name!r})"
+
+    @property
+    def is_convex(self) -> bool:
+        return self.link.name == "logit"
+
+    def loss_gradient(
+        self,
+        y_true: np.ndarray,
+        raw_prediction: np.ndarray,
+        thresholds: np.ndarray,
+        sample_weight: np.ndarray | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        eta = _margins(raw_prediction, thresholds)
+        loss, g, _ = self._margin_derivatives(y_true, eta, hessian=False)
+        if sample_weight is not None:
+            loss *= sample_weight
+            g *= sample_weight[:, None]
+        return loss, _projection_gradient(g, raw_prediction), g.sum(axis=0)
+
+    def gradient_hessian(
+        self,
+        y_true: np.ndarray,
+        raw_prediction: np.ndarray,
+        thresholds: np.ndarray,
+        sample_weight: np.ndarray | None = None,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        eta = _margins(raw_prediction, thresholds)
+        _, g, margin_hessp = self._margin_derivatives(y_true, eta, hessian=True)
+        # Every margin moves by -1 when f moves by 1
+        grad, hess = -g.sum(axis=1), margin_hessp(np.ones_like(eta)).sum(axis=1)
+        if sample_weight is not None:
+            grad *= sample_weight
+            hess *= sample_weight
+        return grad, hess
+
+    def predict_cumproba(
+        self, raw_prediction: np.ndarray, thresholds: np.ndarray
+    ) -> np.ndarray:
+        # Margins between extreme finite floats overflow to infinities, exact here
+        with np.errstate(over="ignore"):
+            eta = _margins(raw_prediction, thresholds)
+        return self._class_proba(eta)[1]
+
+    def fit_intercept_only(
+        self,
+        y_true: np.ndarray,
+        n_classes: int,
+        sample_weight: np.ndarray | None = None,
+    ) -> np.ndarray:
+        """Compute the thresholds of an intercept-only model.
+
+        They are ``F^{-1}`` of the share of each class in its adjacent pair.
+        A class without mass counts as half a sample of the mean positive weight,
+        so the thresholds are finite and depend on the weights only through
+        their ratios.
+
+        Parameters
+        ----------
+        y_true : array-like of shape (n_samples,)
+            Observed, true target values.
+
+        n_classes : int
+            The number of classes for classification. It is passed because a
+            class may have no sample.
+
+        sample_weight : None or array of shape (n_samples,)
+            Sample weights.
+
+        Returns
+        -------
+        thresholds : array of shape (n_classes - 1,)
+            Thresholds of an intercept-only model.
+        """
+        counts = _class_masses(y_true, n_classes, sample_weight)
+        return _link_of_share(
+            self.link, counts[:-1], counts[1:], counts[:-1] + counts[1:]
+        )
+
+    def _margin_derivatives(self, y_true, eta, hessian):
+        """Return the loss, its gradient in the margins and its hessian product.
+        The product is a function that multiplies the hessian in the margins by a
+        direction, or None without ``hessian``.
+        """
+        # Take a loss that vanishes from P(Y != y), which keeps its precision
+        log_proba, lower, upper = self._class_proba(eta)
+        rows, zero = np.arange(len(y_true)), np.zeros((len(y_true), 1))
+        rest = np.hstack([zero, lower])[rows, y_true]
+        rest += np.hstack([upper, zero])[rows, y_true]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            loss = np.where(rest < 0.5, -np.log1p(-rest), -log_proba[rows, y_true])
+
+        # Multiply the rate of log((1 - F) / F) by a nonzero residual P(Y > k) - [y > k]
+        passed = y_true[:, None] > np.arange(eta.shape[1])
+        residual = np.where(passed, -lower, upper)
+        link = self.link
+        rate = link.dlogsf(eta) - link.dlogcdf(eta)
+        with np.errstate(invalid="ignore"):
+            gradient = np.where(residual == 0.0, 0.0, rate * residual)
+        if not hessian:
+            return loss, gradient, None
+
+        # An infinite rate leaves P(Y <= k) or P(Y > k) at 0, which cancels its pairs
+        curvature = link.d2logsf(eta) - link.d2logcdf(eta)
+        with np.errstate(invalid="ignore"):
+            curved = np.where(residual == 0.0, 0.0, curvature * residual)
+        rate = np.where(np.isinf(rate), 0.0, rate)
+
+        def margin_hessp(direction):
+            # Entry (k, l) adds rate_k * rate_l * P(Y > max) * P(Y <= min)
+            moved = rate * direction
+            up_to = np.cumsum(moved * lower, axis=1)
+            beyond = np.cumsum((moved * upper)[:, ::-1], axis=1)[:, ::-1]
+            beyond = np.hstack([beyond[:, 1:], np.zeros((len(eta), 1))])
+            product = curved * direction
+            product += rate * (upper * up_to + lower * beyond)
+            return product
+
+        return loss, gradient, margin_hessp
+
+    def _class_proba(self, eta):
+        """Return the log-probability of each class, ``P(Y <= k)`` and ``P(Y > k)``."""
+        # Add the logarithms of passing the thresholds below and stopping at the rest
+        zero = np.zeros((len(eta), 1))
+        passed = np.cumsum(self.link.logsf(eta), axis=1)
+        stopped = np.cumsum(self.link.logcdf(eta)[:, ::-1], axis=1)[:, ::-1]
+        joint = np.hstack([zero, passed]) + np.hstack([stopped, zero])
+
+        # Sums of masses from each end stay exact where the probabilities are tiny
+        joint -= joint.max(axis=1, keepdims=True)
+        masses = np.exp(joint)
+        below = np.cumsum(masses, axis=1)
+        above = np.cumsum(masses[:, ::-1], axis=1)[:, ::-1]
+        log_proba = joint - np.log(below[:, -1:])
+        return log_proba, below[:, :-1] / below[:, -1:], above[:, 1:] / above[:, :1]
+
+
+_THRESHOLD_LOSSES = {
+    "all_threshold": AllThresholdLoss,
+    "immediate_threshold": ImmediateThresholdLoss,
+}
+
+_FAMILIES = ("cumulative", "sratio", "cratio", "adjacent")
+
+
+def get_ordinal_loss(
+    loss: str,
+    *,
+    family: str = "cumulative",
+    link: str | BaseLink = "logit",
+    margin: str | BaseMargin = "logistic",
+) -> BaseLoss:
+    """Build the loss of a threshold model from its parameter vocabulary.
+
+    Parameters
+    ----------
+    loss : {"log_loss", "all_threshold", "immediate_threshold"}
+        Loss function. ``"log_loss"`` is the negative log-likelihood, and
+        ``"all_threshold"`` and ``"immediate_threshold"`` are the threshold
+        losses of Rennie and Srebro, only available in the cumulative family.
+
+    family : {"cumulative", "sratio", "cratio", "adjacent"}, \
+            default="cumulative"
+        Model family. ``"cumulative"`` is the cumulative model, ``"sratio"``
+        the stopping ratio model, ``"cratio"`` the continuation ratio model and
+        ``"adjacent"`` the adjacent categories model.
+
+    link : {"logit", "probit", "cloglog", "loglog", "cauchit"} or BaseLink, \
+            default="logit"
+        Link function. Only used with ``loss="log_loss"``.
+
+    margin : {"logistic", "exponential", "smooth_hinge", "squared_hinge"} or \
+            BaseMargin, default="logistic"
+        Margin penalty function of the threshold losses. Only used with
+        ``loss="all_threshold"`` and ``loss="immediate_threshold"``.
+
+    Returns
+    -------
+    loss : BaseLoss
+        The loss.
+
+    Raises
+    ------
+    ValueError
+        If ``loss`` or ``family`` is unknown, if a family other than
+        ``"cumulative"`` or a link other than ``"logit"`` comes with a threshold
+        loss, or if a margin other than ``"logistic"`` comes with
+        ``loss="log_loss"``.
+    """
+    if family not in _FAMILIES:
+        raise ValueError(
+            f"Unknown family {family!r}. Valid families are {list(_FAMILIES)}."
+        )
+    if loss == "log_loss":
+        if get_margin(margin).name != "logistic":
+            raise ValueError(
+                f"margin={margin!r} is only used by the threshold losses, "
+                "not by loss='log_loss'."
+            )
+        if family == "cumulative":
+            return HalfCumulativeLoss(link)
+        if family == "adjacent":
+            return HalfAdjacentLoss(link)
+        # The continuation ratio is the stopping ratio with the reflected link
+        return HalfSequentialLoss(
+            get_link(link).reflect() if family == "cratio" else link
+        )
+    if loss not in _THRESHOLD_LOSSES:
+        raise ValueError(
+            f"Unknown loss {loss!r}. Valid losses are "
+            f"{['log_loss', *_THRESHOLD_LOSSES]}."
+        )
+    if family != "cumulative":
+        raise ValueError(
+            f"family={family!r} is only used by loss='log_loss', not by loss={loss!r}."
+        )
+    if get_link(link).name != "logit":
+        raise ValueError(
+            f"link={link!r} is only used by loss='log_loss', not by loss={loss!r}."
+        )
+    return _THRESHOLD_LOSSES[loss](margin)
