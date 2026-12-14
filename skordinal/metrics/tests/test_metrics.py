@@ -12,16 +12,16 @@ from skordinal.metrics import (
     accuracy_score,
     average_mean_absolute_error,
     geometric_mean_score,
-    gmsec,
+    gmsec_score,
     kendalls_tau,
     maximum_mean_absolute_error,
     mean_absolute_error,
-    mean_extreme_sensitivity,
+    mean_extreme_sensitivity_score,
     mean_zero_one_error,
-    minimum_sensitivity,
-    ranked_probability_score,
+    minimum_sensitivity_score,
+    ranked_probability_score_loss,
     spearmans_rho,
-    weighted_kappa,
+    weighted_kappa_score,
 )
 from skordinal.metrics._metrics import (
     _check_metric_inputs,
@@ -35,13 +35,13 @@ _WEIGHTED_METRICS = [
     accuracy_off1_score,
     average_mean_absolute_error,
     geometric_mean_score,
-    gmsec,
+    gmsec_score,
     maximum_mean_absolute_error,
-    mean_extreme_sensitivity,
+    mean_extreme_sensitivity_score,
     mean_zero_one_error,
-    minimum_sensitivity,
-    weighted_kappa,
-    ranked_probability_score,
+    minimum_sensitivity_score,
+    weighted_kappa_score,
+    ranked_probability_score_loss,
 ]
 
 _WEIGHTED_METRIC_IDS = [fn.__name__ for fn in _WEIGHTED_METRICS]
@@ -50,10 +50,10 @@ _WEIGHTED_METRIC_IDS = [fn.__name__ for fn in _WEIGHTED_METRICS]
 _ORDERED_METRICS = [
     accuracy_off1_score,
     average_mean_absolute_error,
-    gmsec,
+    gmsec_score,
     maximum_mean_absolute_error,
-    mean_extreme_sensitivity,
-    weighted_kappa,
+    mean_extreme_sensitivity_score,
+    weighted_kappa_score,
 ]
 
 _ORDERED_METRIC_IDS = [fn.__name__ for fn in _ORDERED_METRICS]
@@ -416,7 +416,7 @@ def test_geometric_mean_score_zero_support_class_excluded():
 )
 def test_gmsec(y_true, y_pred, expected):
     """gmsec equals the geometric mean of the two extreme class sensitivities."""
-    npt.assert_almost_equal(gmsec(y_true, y_pred), expected, decimal=6)
+    npt.assert_almost_equal(gmsec_score(y_true, y_pred), expected, decimal=6)
 
 
 def test_mean_absolute_error():
@@ -453,7 +453,7 @@ def test_maximum_mean_absolute_error(y_true, y_pred, expected):
 def test_mean_extreme_sensitivity(y_true, y_pred, expected):
     """mean_extreme_sensitivity returns the arithmetic mean of the two extreme class recalls."""
     npt.assert_almost_equal(
-        mean_extreme_sensitivity(y_true, y_pred), expected, decimal=6
+        mean_extreme_sensitivity_score(y_true, y_pred), expected, decimal=6
     )
 
 
@@ -473,12 +473,19 @@ def test_maximum_mean_absolute_error_pred_only_class_excluded():
 )
 def test_minimum_sensitivity(y_true, y_pred, expected):
     """minimum_sensitivity returns the lowest per-class recall."""
-    npt.assert_almost_equal(minimum_sensitivity(y_true, y_pred), expected, decimal=6)
+    npt.assert_almost_equal(
+        minimum_sensitivity_score(y_true, y_pred), expected, decimal=6
+    )
 
 
 @pytest.mark.parametrize(
     "fn",
-    [minimum_sensitivity, gmsec, mean_extreme_sensitivity, geometric_mean_score],
+    [
+        minimum_sensitivity_score,
+        gmsec_score,
+        mean_extreme_sensitivity_score,
+        geometric_mean_score,
+    ],
     ids=[
         "minimum_sensitivity",
         "gmsec",
@@ -510,7 +517,7 @@ def test_ranked_probability_score():
         ]
     )
     npt.assert_almost_equal(
-        ranked_probability_score(y_true, y_pred), 0.506875, decimal=6
+        ranked_probability_score_loss(y_true, y_pred), 0.506875, decimal=6
     )
 
 
@@ -518,9 +525,11 @@ def test_ranked_probability_score_expands_binary_proba():
     """1-D and (n, 1) y_proba give the same RPS as the explicit two-column form."""
     y_true = np.array([1, 0])
     p = np.array([0.8, 0.3])
-    expected = ranked_probability_score(y_true, np.column_stack([1.0 - p, p]))
-    npt.assert_allclose(ranked_probability_score(y_true, p), expected)
-    npt.assert_allclose(ranked_probability_score(y_true, p.reshape(-1, 1)), expected)
+    expected = ranked_probability_score_loss(y_true, np.column_stack([1.0 - p, p]))
+    npt.assert_allclose(ranked_probability_score_loss(y_true, p), expected)
+    npt.assert_allclose(
+        ranked_probability_score_loss(y_true, p.reshape(-1, 1)), expected
+    )
 
 
 def test_ranked_probability_score_labels():
@@ -529,18 +538,18 @@ def test_ranked_probability_score_labels():
     # Asymmetric columns, so a mapping that failed to shift would score differently
     y_proba = np.array([[0.2, 0.4, 0.4], [0.7, 0.2, 0.1]])
     npt.assert_allclose(
-        ranked_probability_score(np.array([2, 1]), y_proba, labels=labels),
-        ranked_probability_score(np.array([1, 0]), y_proba),
+        ranked_probability_score_loss(np.array([2, 1]), y_proba, labels=labels),
+        ranked_probability_score_loss(np.array([1, 0]), y_proba),
     )
     # A one-hot y_true is already column indices, so labels must not re-map it;
     # column 0 is outside labels, so a re-mapping would raise here
     npt.assert_allclose(
-        ranked_probability_score(np.eye(3)[[0, 2]], y_proba, labels=labels),
-        ranked_probability_score(np.array([0, 2]), y_proba),
+        ranked_probability_score_loss(np.eye(3)[[0, 2]], y_proba, labels=labels),
+        ranked_probability_score_loss(np.array([0, 2]), y_proba),
     )
     # A single label pins a lone column as a genuine one-class distribution
     npt.assert_equal(
-        ranked_probability_score(
+        ranked_probability_score_loss(
             np.array([7, 7]), np.array([[1.0], [1.0]]), labels=np.array([7])
         ),
         0.0,
@@ -572,7 +581,7 @@ def test_ranked_probability_score_rejects(y_proba_3, y_true, labels, one_column,
     """A y_true with no matching column, or a malformed labels, raises ValueError."""
     y_proba = np.array([0.8, 0.3]) if one_column else y_proba_3
     with pytest.raises(ValueError, match=match):
-        ranked_probability_score(np.array(y_true), y_proba, labels=labels)
+        ranked_probability_score_loss(np.array(y_true), y_proba, labels=labels)
 
 
 @pytest.mark.parametrize(
@@ -595,7 +604,7 @@ def test_weighted_kappa():
     """weighted_kappa returns the correct kappa for a known sequence."""
     y_true = np.array([1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3])
     y_pred = np.array([1, 3, 3, 1, 2, 3, 1, 2, 2, 1, 3, 1, 1, 2, 2, 2, 3, 3, 1, 3])
-    npt.assert_almost_equal(weighted_kappa(y_true, y_pred), 0.6703, decimal=4)
+    npt.assert_almost_equal(weighted_kappa_score(y_true, y_pred), 0.6703, decimal=4)
 
 
 @pytest.mark.parametrize(
@@ -631,7 +640,7 @@ def test_ordered_metrics_reject_non_numeric_labels(fn):
 
 
 @pytest.mark.parametrize(
-    "fn", [weighted_kappa, average_mean_absolute_error], ids=["kappa", "amae"]
+    "fn", [weighted_kappa_score, average_mean_absolute_error], ids=["kappa", "amae"]
 )
 def test_labels_scores_string_classes_as_their_ranks(fn):
     """An explicit labels order scores strings exactly as the equivalent ranks."""
@@ -683,7 +692,7 @@ def test_metric_unit_sample_weight_matches_unweighted(fn, y_proba_6):
     n = len(y_t)
     w = np.ones(n)
 
-    if fn is ranked_probability_score:
+    if fn is ranked_probability_score_loss:
         unweighted = fn(y_t, y_proba_6)
         weighted = fn(y_t, y_proba_6, sample_weight=w)
     else:
@@ -741,7 +750,7 @@ def test_metric_routes_sample_weight_through_the_check(fn, y_proba_6):
     """Every weighted metric rejects an all-zero sample_weight."""
     y_t = np.array([0, 1, 2, 1, 0, 2])
     y_p = np.array([0, 1, 1, 2, 0, 2])
-    x = y_proba_6 if fn is ranked_probability_score else y_p
+    x = y_proba_6 if fn is ranked_probability_score_loss else y_p
     with pytest.raises(ValueError, match="non-zero"):
         fn(y_t, x, sample_weight=np.zeros(len(y_t)))
 
@@ -756,7 +765,7 @@ def test_metric_returns_python_float(fn, y_proba_6):
     y_t = np.array([0, 1, 2, 1, 0, 2])
     y_p = np.array([0, 1, 1, 2, 0, 2])
 
-    if fn is ranked_probability_score:
+    if fn is ranked_probability_score_loss:
         result = fn(y_t, y_proba_6)
     else:
         result = fn(y_t, y_p)

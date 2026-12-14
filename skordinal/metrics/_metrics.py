@@ -350,7 +350,7 @@ def geometric_mean_score(y_true, y_pred, *, sample_weight=None):
     },
     prefer_skip_nested_validation=True,
 )
-def gmsec(y_true, y_pred, *, labels=None, sample_weight=None):
+def gmsec_score(y_true, y_pred, *, labels=None, sample_weight=None):
     """Geometric mean of the sensitivities of the extreme ordinal classes.
 
     Proposed in [1]_ to assess the classification performance on the
@@ -390,10 +390,10 @@ def gmsec(y_true, y_pred, *, labels=None, sample_weight=None):
     Examples
     --------
     >>> import numpy as np
-    >>> from skordinal.metrics import gmsec
+    >>> from skordinal.metrics import gmsec_score
     >>> y_true = np.array([0, 0, 1, 2, 3, 0, 0])
     >>> y_pred = np.array([0, 1, 1, 2, 3, 0, 1])
-    >>> gmsec(y_true, y_pred)
+    >>> gmsec_score(y_true, y_pred)
     0.7071067811865476
     """
     y_true, y_pred = _check_metric_inputs(y_true, y_pred)
@@ -414,7 +414,7 @@ def gmsec(y_true, y_pred, *, labels=None, sample_weight=None):
     },
     prefer_skip_nested_validation=True,
 )
-def mean_extreme_sensitivity(y_true, y_pred, *, labels=None, sample_weight=None):
+def mean_extreme_sensitivity_score(y_true, y_pred, *, labels=None, sample_weight=None):
     """Arithmetic mean of the sensitivities of the extreme ordinal classes.
 
     Assesses the balanced performance between the extreme classes of an
@@ -445,10 +445,10 @@ def mean_extreme_sensitivity(y_true, y_pred, *, labels=None, sample_weight=None)
     Examples
     --------
     >>> import numpy as np
-    >>> from skordinal.metrics import mean_extreme_sensitivity
+    >>> from skordinal.metrics import mean_extreme_sensitivity_score
     >>> y_true = np.array([0, 0, 1, 2, 3, 0, 0])
     >>> y_pred = np.array([0, 1, 1, 2, 3, 0, 1])
-    >>> mean_extreme_sensitivity(y_true, y_pred)
+    >>> mean_extreme_sensitivity_score(y_true, y_pred)
     0.75
     """
     y_true, y_pred = _check_metric_inputs(y_true, y_pred)
@@ -526,7 +526,7 @@ def maximum_mean_absolute_error(y_true, y_pred, *, labels=None, sample_weight=No
     },
     prefer_skip_nested_validation=True,
 )
-def minimum_sensitivity(y_true, y_pred, *, sample_weight=None):
+def minimum_sensitivity_score(y_true, y_pred, *, sample_weight=None):
     """Lowest per-class sensitivity.
 
     Returns the minimum recall across all classes present in
@@ -552,10 +552,10 @@ def minimum_sensitivity(y_true, y_pred, *, sample_weight=None):
     Examples
     --------
     >>> import numpy as np
-    >>> from skordinal.metrics import minimum_sensitivity
+    >>> from skordinal.metrics import minimum_sensitivity_score
     >>> y_true = np.array([0, 0, 1, 2, 3, 0, 0])
     >>> y_pred = np.array([0, 1, 1, 2, 3, 0, 1])
-    >>> minimum_sensitivity(y_true, y_pred)
+    >>> minimum_sensitivity_score(y_true, y_pred)
     0.5
     """
     y_true, y_pred = _check_metric_inputs(y_true, y_pred)
@@ -670,7 +670,7 @@ def kendalls_tau(y_true, y_pred):
     },
     prefer_skip_nested_validation=True,
 )
-def weighted_kappa(y_true, y_pred, *, labels=None, sample_weight=None):
+def weighted_kappa_score(y_true, y_pred, *, labels=None, sample_weight=None):
     """Weighted Cohen's kappa with linear ordinal weights.
 
     A version of the kappa statistic that assigns different weights to
@@ -702,10 +702,10 @@ def weighted_kappa(y_true, y_pred, *, labels=None, sample_weight=None):
     Examples
     --------
     >>> import numpy as np
-    >>> from skordinal.metrics import weighted_kappa
+    >>> from skordinal.metrics import weighted_kappa_score
     >>> y_true = np.array([0, 0, 1, 2, 3, 0, 0])
     >>> y_pred = np.array([0, 1, 1, 2, 3, 0, 1])
-    >>> weighted_kappa(y_true, y_pred)
+    >>> weighted_kappa_score(y_true, y_pred)
     0.7586206896551724
     """
     y_true, y_pred = _check_metric_inputs(y_true, y_pred)
@@ -789,7 +789,7 @@ def spearmans_rho(y_true, y_pred):
     },
     prefer_skip_nested_validation=True,
 )
-def ranked_probability_score(y_true, y_proba, *, labels=None, sample_weight=None):
+def ranked_probability_score_loss(y_true, y_proba, *, labels=None, sample_weight=None):
     """Ranked probability score for ordinal class probabilities.
 
     Quadratic distance between the cumulative ground-truth indicator
@@ -841,16 +841,16 @@ def ranked_probability_score(y_true, y_proba, *, labels=None, sample_weight=None
     Examples
     --------
     >>> import numpy as np
-    >>> from skordinal.metrics import ranked_probability_score
+    >>> from skordinal.metrics import ranked_probability_score_loss
     >>> y_true = np.array([0, 0, 3, 2])
     >>> y_pred = np.array(
     ...     [[0.2, 0.4, 0.2, 0.2],
     ...      [0.7, 0.1, 0.1, 0.1],
     ...      [0.5, 0.05, 0.1, 0.35],
     ...      [0.1, 0.05, 0.65, 0.2]])
-    >>> ranked_probability_score(y_true, y_pred)
+    >>> ranked_probability_score_loss(y_true, y_pred)
     0.5068750000000001
-    >>> ranked_probability_score(y_true + 1, y_pred, labels=np.array([1, 2, 3, 4]))
+    >>> ranked_probability_score_loss(y_true + 1, y_pred, labels=np.array([1, 2, 3, 4]))
     0.5068750000000001
     """
     y_true, y_proba = _check_proba_inputs(y_true, y_proba, labels=labels)
@@ -932,15 +932,15 @@ _LABEL_METRICS = {
     "accuracy_score": accuracy_score,
     "average_mean_absolute_error": average_mean_absolute_error,
     "geometric_mean_score": geometric_mean_score,
-    "gmsec": gmsec,
+    "gmsec": gmsec_score,
     "kendalls_tau": kendalls_tau,
     "maximum_mean_absolute_error": maximum_mean_absolute_error,
     "mean_absolute_error": mean_absolute_error,
-    "mean_extreme_sensitivity": mean_extreme_sensitivity,
+    "mean_extreme_sensitivity": mean_extreme_sensitivity_score,
     "mean_zero_one_error": mean_zero_one_error,
-    "minimum_sensitivity": minimum_sensitivity,
+    "minimum_sensitivity": minimum_sensitivity_score,
     "spearmans_rho": spearmans_rho,
-    "weighted_kappa": weighted_kappa,
+    "weighted_kappa": weighted_kappa_score,
 }
 
 
