@@ -1,4 +1,4 @@
-"""Private losses of the threshold models, shared by the estimators."""
+"""Loss function classes suitable for fitting ordinal classification tasks."""
 
 from skordinal._loss.link import (
     BaseLink,
