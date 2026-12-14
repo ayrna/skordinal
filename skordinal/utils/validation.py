@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import numbers
+from typing import Any
 
 import numpy as np
 import pandas as pd
-from numpy.typing import ArrayLike, NDArray
+from numpy.typing import ArrayLike, DTypeLike, NDArray
 from sklearn.utils import check_array
 from sklearn.utils.multiclass import check_classification_targets
-from sklearn.utils.validation import column_or_1d
+from sklearn.utils.validation import check_non_negative, column_or_1d
 
 
 def _is_numeric(labels: NDArray) -> bool:
@@ -173,6 +174,115 @@ def check_ordinal_targets(
             "The number of classes has to be greater than one; got 1 class"
         )
     return classes, y_encoded.astype(np.intp, copy=False)
+
+
+def _check_sample_weight(
+    sample_weight: Any,
+    X: NDArray,
+    *,
+    dtype: DTypeLike | None = None,
+    ensure_non_negative: bool = False,
+    copy: bool = False,
+) -> NDArray:
+    """Validate sample weights, which may not all be zero, as scikit-learn 1.9 does.
+    Copy of ``sklearn.utils.validation._check_sample_weight`` of scikit-learn 1.9.1,
+    since 1.8 accepts weights that are all zero. It works on NumPy arrays only, so
+    ``X`` must be an array and there is no array API namespace or device, and it
+    has no ``force_float_dtype``, ``ensure_same_device`` or
+    ``allow_all_zero_weights``, which keep their defaults.
+    """
+    # Take float64 for a dtype that is not a float
+    n_samples = X.shape[0]
+    if dtype is not None and dtype not in (np.float64, np.float32):
+        dtype = np.float64
+
+    # Expand None or a scalar, or validate an array of one weight per sample
+    if sample_weight is None:
+        sample_weight = np.ones(n_samples, dtype=dtype)
+    elif isinstance(sample_weight, numbers.Number):
+        sample_weight = np.full(n_samples, sample_weight, dtype=dtype)
+    else:
+        sample_weight = check_array(
+            sample_weight,
+            accept_sparse=False,
+            ensure_2d=False,
+            dtype=[np.float64, np.float32] if dtype is None else dtype,
+            order="C",
+            copy=copy,
+            input_name="sample_weight",
+        )
+        if sample_weight.ndim != 1:
+            raise ValueError(
+                f"Sample weights must be 1D array or scalar, got "
+                f"{sample_weight.ndim}D array. Expected either a scalar value "
+                f"or a 1D array of length {n_samples}."
+            )
+        if sample_weight.shape != (n_samples,):
+            raise ValueError(
+                f"sample_weight.shape == {sample_weight.shape}, expected "
+                f"{(n_samples,)}!"
+            )
+
+    # Reject weights that are all zero, and negative ones if asked
+    if np.all(sample_weight == 0):
+        raise ValueError("Sample weights must contain at least one non-zero number.")
+    if ensure_non_negative:
+        check_non_negative(sample_weight, "`sample_weight`")
+    return sample_weight
+
+
+def _weight_by_class(
+    class_weight: dict | str | None,
+    classes: NDArray,
+    y_enc: NDArray[np.intp],
+    sample_weight: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Multiply ``sample_weight`` by ``class_weight``, counting each class by weight.
+    It returns ``sample_weight`` itself when ``class_weight`` is ``None``. With
+    ``"balanced"`` the class weights are those of ``compute_class_weight`` given
+    ``sample_weight``, except that a class whose samples all weigh zero keeps them
+    at zero instead of dividing by its zero total. A dict is read as the loop of
+    ``compute_class_weight`` of scikit-learn 1.9.1 reads it, a class it lacks weighing
+    one and its error raised when it lacks a class and holds another key, except that
+    each class is looked up as itself, not as ``int(c)`` or else ``str(c)``, so float,
+    digit string, interval and mixed classes find their own keys. It raises a
+    ``ValueError`` naming the first class of ``classes`` whose weight is not a finite
+    non-negative number, and ``_check_sample_weight``'s error when it leaves every
+    weight at zero.
+    """
+    # Return the weights unchanged, or balanced by the weighted count of each class
+    if class_weight is None:
+        return sample_weight
+    if isinstance(class_weight, str):
+        counts = np.bincount(y_enc, weights=sample_weight, minlength=len(classes))
+        total = counts.sum()
+        counts[counts == 0.0] = 1.0
+        return sample_weight * (total / (len(classes) * counts))[y_enc]
+
+    # Reject a dict that lacks a class while it holds another key
+    found = np.array([label in class_weight for label in classes], dtype=bool)
+    if not found.all() and found.sum() != len(class_weight):
+        raise ValueError(
+            f"The classes, {classes[~found].tolist()}, are not in class_weight"
+        )
+
+    # Take each weight given, or one, rejecting a weight that is not a valid number
+    weights = []
+    for label, name in zip(classes, classes.tolist()):
+        weight = class_weight.get(label, 1.0)
+        weight = float(weight) if isinstance(weight, numbers.Real) else weight
+        if not (isinstance(weight, float) and np.isfinite(weight) and weight >= 0.0):
+            raise ValueError(
+                "class_weight must be finite and non-negative; got "
+                f"{weight!r} for class {name!r}."
+            )
+        weights.append(weight)
+
+    # Weigh each sample by its class, rejecting weights that are all zero
+    sample_weight = sample_weight * np.array(weights)[y_enc]
+    if not sample_weight.any():
+        raise ValueError("Sample weights must contain at least one non-zero number.")
+    return sample_weight
 
 
 def check_thresholds(thresholds: ArrayLike) -> None:
