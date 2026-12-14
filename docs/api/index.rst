@@ -10,6 +10,7 @@ API Reference
    discriminant_analysis
    neural_network
    ensemble
+   tree
    reduction
    metrics
    datasets
