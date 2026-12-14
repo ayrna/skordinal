@@ -346,6 +346,20 @@ def test_threshold_losses_with_two_classes(margin):
     assert_allclose(at.fit_intercept_only(y, 2, w), it.fit_intercept_only(y, 2, w))
 
 
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("loss", PROBABILISTIC, ids=repr)
+def test_predict_cumproba_extremes(loss):
+    """Margins that overflow give the exact limits 0 and 1, silently."""
+    largest = np.finfo(np.float64).max
+    f = np.array([largest, -largest])
+
+    cumproba = loss.predict_cumproba(f, np.array([-largest, largest]))
+
+    # A zero margin gives the distribution at zero, one half for a symmetric one
+    middle = loss.predict_cumproba(np.zeros(1), np.zeros(1))[0, 0]
+    assert_array_equal(cumproba, [[0.0, middle], [middle, 1.0]])
+
+
 @pytest.mark.parametrize(
     "estimator_cls, loss_cls",
     [(LogisticAT, AllThresholdLoss), (LogisticIT, ImmediateThresholdLoss)],
