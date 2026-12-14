@@ -25,7 +25,8 @@ class BaseLoss(ABC):
     Conventions shared by every loss.
 
     - ``y_true.shape = sample_weight.shape = (n_samples,)``
-    - ``raw_prediction.shape = (n_samples,)``
+    - ``raw_prediction.shape = (n_samples,)``, or
+      ``(n_samples, n_classes - 1)`` with one projection per threshold
     - ``thresholds.shape = (n_classes - 1,)``
     - ``y_true`` holds class indices ``0, ..., n_classes - 1`` (``intp``) and
       the other arrays are ``float64``, with ``n_samples >= 1``, some positive
@@ -82,7 +83,7 @@ class BaseLoss(ABC):
         y_true : array of shape (n_samples,)
             Observed, true target values.
 
-        raw_prediction : array of shape (n_samples,)
+        raw_prediction : array of shape (n_samples,) or (n_samples, n_classes - 1)
             Raw prediction values (in link space).
 
         thresholds : array of shape (n_classes - 1,)
@@ -113,7 +114,7 @@ class BaseLoss(ABC):
         y_true : array of shape (n_samples,)
             Observed, true target values.
 
-        raw_prediction : array of shape (n_samples,)
+        raw_prediction : array of shape (n_samples,) or (n_samples, n_classes - 1)
             Raw prediction values (in link space).
 
         thresholds : array of shape (n_classes - 1,)
@@ -127,7 +128,7 @@ class BaseLoss(ABC):
         loss : array of shape (n_samples,)
             Element-wise loss function.
 
-        gradient : array of shape (n_samples,)
+        gradient : array of shape (n_samples,) or (n_samples, n_classes - 1)
             Element-wise gradients.
 
         threshold_gradient : array of shape (n_classes - 1,)
@@ -175,7 +176,7 @@ class BaseLoss(ABC):
 
         Parameters
         ----------
-        raw_prediction : array of shape (n_samples,)
+        raw_prediction : array of shape (n_samples,) or (n_samples, n_classes - 1)
             Raw prediction values (in link space).
 
         thresholds : array of shape (n_classes - 1,)
@@ -198,7 +199,7 @@ class BaseLoss(ABC):
 
         Parameters
         ----------
-        raw_prediction : array of shape (n_samples,)
+        raw_prediction : array of shape (n_samples,) or (n_samples, n_classes - 1)
             Raw prediction values (in link space).
 
         thresholds : array of shape (n_classes - 1,)
@@ -244,6 +245,11 @@ class BaseLoss(ABC):
         """
 
 
+def _margins(raw_prediction, thresholds):
+    """Return the margins ``theta_k - f_ik`` of every sample and threshold."""
+    return thresholds - raw_prediction.reshape(len(raw_prediction), -1)
+
+
 def _pav(log_num, log_den):
     """Return the log-ratios ``log(num[k] / den[k])`` pooled until non-decreasing.
     The masses are given in log scale. Pool adjacent violators merges a block
@@ -264,6 +270,21 @@ def _pav(log_num, log_den):
     for start, end, _, _, value in blocks:
         log_ratios[start : end + 1] = value
     return log_ratios
+
+
+def _at(raw_prediction, rows, thresholds):
+    """Return the projection of each row at its threshold."""
+    if raw_prediction.ndim == 1:
+        return raw_prediction[rows]
+    return raw_prediction[rows, thresholds]
+
+
+def _add_at(out, rows, thresholds, values):
+    """Add the values to ``out`` at the rows, and at their thresholds if it is 2-D."""
+    if out.ndim == 1:
+        np.add.at(out, rows, values)
+    else:
+        np.add.at(out, (rows, thresholds), values)
 
 
 class _BaseThresholdLoss(BaseLoss):
@@ -305,7 +326,7 @@ class _BaseThresholdLoss(BaseLoss):
 
         Parameters
         ----------
-        raw_prediction : array of shape (n_samples,)
+        raw_prediction : array of shape (n_samples,) or (n_samples, n_classes - 1)
             Raw prediction values (in link space).
 
         thresholds : array of shape (n_classes - 1,)
@@ -320,7 +341,7 @@ class _BaseThresholdLoss(BaseLoss):
         # Margins between extreme finite floats overflow to infinities, exact here
         with np.errstate(over="ignore"):
             return self.margin.cumproba(  # type: ignore[attr-defined]
-                thresholds - raw_prediction[:, None]
+                _margins(raw_prediction, thresholds)
             )
 
     @abstractmethod
@@ -409,15 +430,20 @@ class AllThresholdLoss(_BaseThresholdLoss):
         thresholds: np.ndarray,
         sample_weight: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        # Penalize the signed margin of every threshold
         s = np.where(y_true[:, None] <= np.arange(len(thresholds)), 1.0, -1.0)
-        z = s * (thresholds - raw_prediction[:, None])
+        z = s * _margins(raw_prediction, thresholds)
         loss = self.margin.phi(z).sum(axis=1)
-        # Derivative of each term in eta, where deta/df = -1 and deta/dtheta = 1
+
+        # Differentiate each term in eta, where deta/df = -1 and deta/dtheta = 1
         g = s * self.margin.derivatives(z)[0]
         if sample_weight is not None:
             loss *= sample_weight
             g *= sample_weight[:, None]
-        return loss, -g.sum(axis=1), g.sum(axis=0)
+
+        # Sum over the thresholds the gradient of a sample with a single projection
+        gradient = -g.sum(axis=1) if raw_prediction.ndim == 1 else -g
+        return loss, gradient, g.sum(axis=0)
 
     def gradient_hessian(
         self,
@@ -427,7 +453,7 @@ class AllThresholdLoss(_BaseThresholdLoss):
         sample_weight: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         above = y_true[:, None] > np.arange(len(thresholds))
-        g, h = self.margin.gradient_hessian(thresholds - raw_prediction[:, None], above)
+        g, h = self.margin.gradient_hessian(_margins(raw_prediction, thresholds), above)
         grad, hess = -g.sum(axis=1), h.sum(axis=1)
         if sample_weight is not None:
             grad *= sample_weight
@@ -476,15 +502,6 @@ class ImmediateThresholdLoss(_BaseThresholdLoss):
        4264, 319-333, 2006.
     """
 
-    def _adjacent(self, y_true, raw_prediction, thresholds):
-        """Return rows, thresholds and signed margins of the terms above and below."""
-        i_up = np.flatnonzero(y_true < len(thresholds))
-        i_lo = np.flatnonzero(y_true > 0)
-        k_up, k_lo = y_true[i_up], y_true[i_lo] - 1
-        upper = (i_up, k_up, thresholds[k_up] - raw_prediction[i_up])
-        lower = (i_lo, k_lo, raw_prediction[i_lo] - thresholds[k_lo])
-        return upper, lower
-
     def loss_gradient(
         self,
         y_true: np.ndarray,
@@ -492,18 +509,23 @@ class ImmediateThresholdLoss(_BaseThresholdLoss):
         thresholds: np.ndarray,
         sample_weight: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        # Penalize the signed margins of the thresholds above and below each class
         upper, lower = self._adjacent(y_true, raw_prediction, thresholds)
         (i_up, k_up, z_up), (i_lo, k_lo, z_lo) = upper, lower
-        d_up, d_lo = self.margin.derivatives(z_up)[0], self.margin.derivatives(z_lo)[0]
-        loss, gradient = np.zeros(len(y_true)), np.zeros(len(y_true))
+        loss = np.zeros(len(y_true))
         loss[i_up] = self.margin.phi(z_up)
         loss[i_lo] += self.margin.phi(z_lo)
+
+        # Differentiate them, with dz_up = dtheta_y - df and dz_lo = df - dtheta_{y - 1}
+        d_up, d_lo = self.margin.derivatives(z_up)[0], self.margin.derivatives(z_lo)[0]
         if sample_weight is not None:
             loss *= sample_weight
             d_up, d_lo = d_up * sample_weight[i_up], d_lo * sample_weight[i_lo]
-        # dz_up = dtheta_y - df and dz_lo = df - dtheta_{y - 1}
-        gradient[i_up] = -d_up
-        gradient[i_lo] += d_lo
+
+        # Send each term to its projection and its threshold
+        gradient = np.zeros_like(raw_prediction)
+        _add_at(gradient, i_up, k_up, -d_up)
+        _add_at(gradient, i_lo, k_lo, d_lo)
         m = len(thresholds)
         threshold_gradient = np.bincount(k_up, d_up, m) - np.bincount(k_lo, d_lo, m)
         return loss, gradient, threshold_gradient
@@ -528,6 +550,16 @@ class ImmediateThresholdLoss(_BaseThresholdLoss):
             grad *= sample_weight
             hess *= sample_weight
         return grad, hess
+
+    def _adjacent(self, y_true, raw_prediction, thresholds):
+        """Return rows, thresholds and signed margins of the terms above and below."""
+        i_up = np.flatnonzero(y_true < len(thresholds))
+        i_lo = np.flatnonzero(y_true > 0)
+        k_up, k_lo = y_true[i_up], y_true[i_lo] - 1
+        f_up, f_lo = _at(raw_prediction, i_up, k_up), _at(raw_prediction, i_lo, k_lo)
+        upper = (i_up, k_up, thresholds[k_up] - f_up)
+        lower = (i_lo, k_lo, f_lo - thresholds[k_lo])
+        return upper, lower
 
     def _pairs(self, log_masses):
         """Return the log-masses of the two classes adjacent to each threshold."""
