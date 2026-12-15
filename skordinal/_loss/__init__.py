@@ -1,4 +1,4 @@
-"""Private losses of the threshold models, shared by the estimators."""
+"""Loss function classes suitable for fitting ordinal classification tasks."""
 
 from skordinal._loss.link import (
     BaseLink,
@@ -14,6 +14,8 @@ from skordinal._loss.margin import (
     BaseMargin,
     ExponentialMargin,
     LogisticMargin,
+    SmoothHingeMargin,
+    SquaredHingeMargin,
     get_margin,
 )
 
@@ -30,6 +32,8 @@ __all__ = [
     "LogitLink",
     "LoglogLink",
     "ProbitLink",
+    "SmoothHingeMargin",
+    "SquaredHingeMargin",
     "get_link",
     "get_margin",
 ]

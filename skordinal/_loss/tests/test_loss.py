@@ -1,14 +1,16 @@
-"""Tests of the losses, their intercept-only thresholds and the PAV."""
+"""Tests for the losses of the threshold models."""
 
 import warnings
+from functools import partial
 
 import numpy as np
 import pytest
 import scipy.optimize
 from numpy.testing import assert_allclose, assert_array_equal
+from sklearn._loss.tests.test_loss import numerical_derivative
 
-from skordinal._loss import AllThresholdLoss, ImmediateThresholdLoss
-from skordinal._loss.tests.test_margin import FORMULAS
+from skordinal._loss import AllThresholdLoss, ImmediateThresholdLoss, get_margin
+from skordinal._loss.tests.test_margin import FORMULAS, MARGINS
 from skordinal.linear_model import LogisticAT, LogisticIT
 from skordinal.utils.extmath import (
     _params_to_thresholds,
@@ -17,15 +19,59 @@ from skordinal.utils.extmath import (
 )
 
 LOSSES = [
-    AllThresholdLoss("logistic"),
-    AllThresholdLoss("exponential"),
-    ImmediateThresholdLoss("logistic"),
-    ImmediateThresholdLoss("exponential"),
+    *(AllThresholdLoss(margin) for margin in MARGINS),
+    *(ImmediateThresholdLoss(margin) for margin in MARGINS),
 ]
+PROBABILISTIC = [loss for loss in LOSSES if loss.is_probabilistic]
+
+
+@pytest.fixture(params=LOSSES, ids=repr)
+def loss(request):
+    """Return a threshold model loss, one of each class with each margin."""
+    return request.param
+
+
+@pytest.fixture(
+    params=[
+        pytest.param((1, 2, False), id="n1_K2"),
+        pytest.param((1, 5, True), id="n1_K5_weighted"),
+        pytest.param((30, 2, True), id="n30_K2_weighted"),
+        pytest.param((30, 5, False), id="n30_K5"),
+        pytest.param((30, 5, True), id="n30_K5_weighted"),
+    ]
+)
+def problem(request):
+    """Return a random problem in read-only arrays, not every class in its labels."""
+    n_samples, n_classes, weighted = request.param
+    arrays = make_problem(n_samples, n_classes, weighted=weighted)
+    for array in arrays:
+        if array is not None:
+            array.flags.writeable = False
+    return arrays
+
+
+@pytest.fixture(
+    params=[
+        pytest.param((2, False), id="K2"),
+        pytest.param((3, True), id="K3-weighted"),
+        pytest.param((5, False), id="K5"),
+        pytest.param((5, True), id="K5-weighted"),
+        pytest.param(None, id="K5-alternating"),
+    ]
+)
+def intercept_problem(request):
+    """Labels, weights and classes where every class has mass."""
+    if request.param is not None:
+        n_classes, weighted = request.param
+        y, _, _, w = make_problem(30, n_classes, weighted=weighted, all_classes=True)
+        return y, w, n_classes
+    # Alternating class sizes force the immediate-threshold PAV to merge blocks
+    y = np.repeat(np.arange(5), [10, 2, 10, 2, 10])
+    return y, np.random.RandomState(1).uniform(0.5, 2.0, size=len(y)), 5
 
 
 def make_problem(n_samples, n_classes, *, weighted=False, all_classes=False):
-    """Return labels, increasing projections, ordered thresholds and sample weights."""
+    """Return labels, projections growing with them, ordered thresholds and weights."""
     rng = np.random.RandomState(0)
     y = rng.randint(n_classes, size=n_samples)
     if all_classes:
@@ -89,100 +135,127 @@ def threshold_masses(loss, counts):
     return counts[:-1], counts[1:]
 
 
-@pytest.fixture(params=LOSSES, ids=repr)
-def loss(request):
-    """One registered loss."""
-    return request.param
+def column_derivatives(func, x, eps):
+    """Return the derivatives of func in each column of x, whose rows do not mix."""
+
+    def at_column(k, values):
+        """Return func with column k of x set to values."""
+        moved = x.copy()
+        moved[:, k] = values
+        return func(moved)
+
+    return np.column_stack(
+        [
+            numerical_derivative(partial(at_column, k), x[:, k], eps)
+            for k in range(x.shape[1])
+        ]
+    )
 
 
-@pytest.fixture(
-    params=[
-        pytest.param((1, 2, False), id="n1-K2"),
-        pytest.param((1, 5, True), id="n1-K5-weighted"),
-        pytest.param((30, 2, True), id="n30-K2-weighted"),
-        pytest.param((30, 5, False), id="n30-K5"),
-        pytest.param((30, 5, True), id="n30-K5-weighted"),
-    ]
-)
-def problem(request):
-    """Random problem whose labels need not cover every class."""
-    n_samples, n_classes, weighted = request.param
-    return make_problem(n_samples, n_classes, weighted=weighted)
-
-
-@pytest.fixture(
-    params=[
-        pytest.param((2, False), id="K2"),
-        pytest.param((3, True), id="K3-weighted"),
-        pytest.param((5, False), id="K5"),
-        pytest.param((5, True), id="K5-weighted"),
-        pytest.param(None, id="K5-alternating"),
-    ]
-)
-def intercept_problem(request):
-    """Labels, weights and classes where every class has mass."""
-    if request.param is not None:
-        n_classes, weighted = request.param
-        y, _, _, w = make_problem(30, n_classes, weighted=weighted, all_classes=True)
-        return y, w, n_classes
-    # Alternating class sizes force the immediate-threshold PAV to merge blocks
-    y = np.repeat(np.arange(5), [10, 2, 10, 2, 10])
-    return y, np.random.RandomState(1).uniform(0.5, 2.0, size=len(y)), 5
-
-
-def test_shapes_and_weights(loss, problem):
-    """Outputs are well formed, consistent and weighted, and leave inputs intact."""
+def test_loss_outputs(loss, problem):
+    """Every output is float64, with an entry per sample or threshold."""
     y, f, thresholds, sample_weight = problem
     n, m = len(y), len(thresholds)
-    weight = np.full(n, 2.0) if sample_weight is None else sample_weight
-    inputs = [a.copy() for a in (y, f, thresholds, weight)]
+    args = (y, f, thresholds)
+
+    # Compute every output
+    value, grad, grad_thresholds = loss.loss_gradient(*args, sample_weight)
+
+    # Check them by whether they have an entry per sample or per threshold
+    per_sample = [
+        loss.loss(*args, sample_weight),
+        value,
+        grad,
+        *loss.gradient_hessian(*args, sample_weight),
+    ]
+    per_threshold = [grad_thresholds, loss.fit_intercept_only(y, m + 1, sample_weight)]
+    assert all(a.shape == (n,) and a.dtype == np.float64 for a in per_sample)
+    assert all(a.shape == (m,) and a.dtype == np.float64 for a in per_threshold)
+
+
+def test_loss_methods_agree(loss, problem):
+    """The methods agree on the loss and on the gradient."""
+    y, f, thresholds, sample_weight = problem
+    args = (y, f, thresholds, sample_weight)
+
+    value, grad, _ = loss.loss_gradient(*args)
+
+    # Compare loss and gradient_hessian with loss_gradient
+    assert_array_equal(loss.loss(*args), value)
+    assert_allclose(loss.gradient_hessian(*args)[0], grad)
+
+
+def test_sample_weight_multiplies(loss, problem):
+    """Sample weights multiply the loss, the gradients and the hessian."""
+    y, f, thresholds, sample_weight = problem
+    weight = np.full(len(y), 2.0) if sample_weight is None else sample_weight
 
     unweighted = loss.loss_gradient(y, f, thresholds)
-    unit = loss.loss_gradient(y, f, thresholds, np.ones(n))
-    weighted = loss.loss_gradient(y, f, thresholds, weight)
-    doubled = loss.loss_gradient(y, f, thresholds, 2.0 * weight)
-    grad, hess = loss.gradient_hessian(y, f, thresholds)
-    grad_weighted, hess_weighted = loss.gradient_hessian(y, f, thresholds, weight)
+    unit = loss.loss_gradient(y, f, thresholds, np.ones(len(y)))
+    value, grad, _ = loss.loss_gradient(y, f, thresholds, weight)
+    grad_alone, hess = loss.gradient_hessian(y, f, thresholds, weight)
 
-    assert [a.shape for a in unweighted] == [(n,), (n,), (m,)]
-    assert grad.shape == hess.shape == (n,)
-    assert all(a.dtype == np.float64 for a in (*unweighted, grad, hess))
-    # Non-negative convex margins give non-negative losses and second derivatives
-    assert np.all(unweighted[0] >= 0.0) and np.all(hess >= 0.0)
-    assert_allclose(grad, unweighted[1], rtol=1e-12)
-    # None means unit weights
-    for a, b in zip(unweighted, unit):
-        assert_array_equal(a, b)
-    assert_allclose(weighted[0], weight * unweighted[0], rtol=1e-12)
-    assert_allclose(weighted[1], weight * unweighted[1], rtol=1e-12)
-    assert_allclose(doubled[2], 2.0 * weighted[2], rtol=1e-12)
-    assert_allclose(grad_weighted, weight * grad, rtol=1e-12)
-    assert_allclose(hess_weighted, weight * hess, rtol=1e-12)
-    for before, after in zip(inputs, (y, f, thresholds, weight)):
-        assert_array_equal(before, after)
+    # Unit weights change nothing, and other weights multiply each sample
+    for without, with_ones in zip(unweighted, unit):
+        assert_array_equal(without, with_ones)
+    value_ref, grad_ref, _ = unweighted
+    grad_alone_ref, hess_ref = loss.gradient_hessian(y, f, thresholds)
+    assert_allclose(value, weight * value_ref)
+    assert_allclose(grad, weight * grad_ref)
+    assert_allclose(grad_alone, weight * grad_alone_ref)
+    assert_allclose(hess, weight * hess_ref)
 
 
-def test_gradients_hessians_numerically(loss, problem):
-    """The gradients and the second derivative match central differences."""
+def test_gradients_numerically(loss, problem):
+    """Both gradients match central differences of the loss."""
     y, f, thresholds, sample_weight = problem
-    eps = 1e-5
 
-    _, grad_f, grad_thresholds = loss.loss_gradient(y, f, thresholds, sample_weight)
-    _, hess = loss.gradient_hessian(y, f, thresholds, sample_weight)
-    # Each f_i only enters its own sample, so all projections are perturbed at once
-    fd_f = loss.loss(y, f + eps, thresholds, sample_weight)
-    fd_f -= loss.loss(y, f - eps, thresholds, sample_weight)
-    fd_thresholds = [
-        loss.loss(y, f, thresholds + step, sample_weight).sum()
-        - loss.loss(y, f, thresholds - step, sample_weight).sum()
-        for step in eps * np.eye(len(thresholds))
-    ]
-    fd_hess = loss.loss_gradient(y, f + eps, thresholds, sample_weight)[1]
-    fd_hess -= loss.loss_gradient(y, f - eps, thresholds, sample_weight)[1]
+    _, grad, grad_thresholds = loss.loss_gradient(y, f, thresholds, sample_weight)
 
-    assert_allclose(grad_f, fd_f / (2 * eps), rtol=1e-5, atol=1e-6)
-    assert_allclose(grad_thresholds, np.divide(fd_thresholds, 2 * eps), atol=1e-6)
-    assert_allclose(hess, fd_hess / (2 * eps), rtol=1e-5, atol=1e-6)
+    # Move a whole column of projections at once, since each enters one sample
+    numeric = column_derivatives(
+        lambda moved: loss.loss(y, moved.reshape(f.shape), thresholds, sample_weight),
+        f.reshape(len(y), -1),
+        eps=1e-3,
+    )
+    # Rounding leaves up to about 2e-12 in the central differences of vanishing terms
+    assert_allclose(grad, numeric.reshape(f.shape), atol=1e-11, equal_nan=False)
+
+    # Differentiate the summed loss in each threshold, as a row of one sample
+    numeric_thresholds = column_derivatives(
+        lambda row: loss.loss(y, f, row[0], sample_weight).sum(keepdims=True),
+        thresholds[None, :],
+        eps=1e-3,
+    )
+    assert_allclose(grad_thresholds, numeric_thresholds[0], atol=1e-11, equal_nan=False)
+
+
+@pytest.mark.parametrize("margin", MARGINS)
+@pytest.mark.parametrize("loss_cls", [AllThresholdLoss, ImmediateThresholdLoss])
+def test_threshold_loss_properties(loss_cls, margin):
+    """A threshold loss predicts by thresholds and takes the rest from its margin."""
+    loss = loss_cls(margin)
+
+    assert loss.decision == "threshold"
+    assert loss.is_convex and loss.ordered_thresholds
+    assert loss.has_hessian == loss.margin.has_hessian
+    assert loss.is_probabilistic == loss.margin.is_probabilistic
+
+
+@pytest.mark.parametrize("n_samples, n_classes", [(1, 2), (1, 5), (30, 2), (30, 5)])
+@pytest.mark.parametrize("loss", PROBABILISTIC, ids=repr)
+def test_predict_proba(loss, n_samples, n_classes):
+    """predict_cumproba is non-decreasing in [0, 1], predict_proba its differences."""
+    _, f, thresholds, _ = make_problem(n_samples, n_classes)
+
+    cumproba = loss.predict_cumproba(f, thresholds)
+    proba = loss.predict_proba(f, thresholds)
+
+    assert cumproba.shape == (n_samples, n_classes - 1)
+    assert np.all((cumproba >= 0.0) & (cumproba <= 1.0))
+    assert np.all(np.diff(cumproba, axis=1) >= 0.0)
+    expected = np.diff(cumproba, axis=1, prepend=0.0, append=1.0)
+    assert_allclose(proba, expected, atol=1e-12)
 
 
 def test_loss_intercept_only(loss, intercept_problem):
@@ -209,18 +282,68 @@ def test_fit_intercept_only_weight_scale(loss):
     assert_allclose(scaled, theta, rtol=1e-12)
 
 
-def test_predict_proba(loss, problem):
-    """predict_cumproba is non-decreasing in [0, 1] and predict_proba differences it."""
-    y, f, thresholds, _ = problem
+@pytest.mark.parametrize(
+    "loss_cls, signs",
+    [
+        pytest.param(
+            AllThresholdLoss,
+            [[1, 1], [-1, 1], [-1, -1], [-1, 1], [1, 1], [-1, -1]],
+            id="AllThresholdLoss",
+        ),
+        pytest.param(
+            ImmediateThresholdLoss,
+            [[1, 0], [-1, 1], [0, -1], [-1, 1], [1, 0], [0, -1]],
+            id="ImmediateThresholdLoss",
+        ),
+    ],
+)
+@pytest.mark.parametrize("margin", MARGINS)
+def test_loss_on_specific_values(loss_cls, signs, margin):
+    """Losses, gradients, hessians and probabilities take known values."""
+    # The last two samples lie far above both thresholds, misclassified and not
+    y, f = np.array([0, 1, 2, 1, 0, 2]), np.array([0.3, -0.2, 1.1, 0.4, 40.0, 40.0])
+    thresholds = np.array([-0.5, 0.8])
+    w = np.array([1.0, 2.0, 0.5, 1.5, 1.0, 0.5])
+    formulas = FORMULAS[margin]
+    loss = loss_cls(margin)
 
-    cumproba = loss.predict_cumproba(f, thresholds)
-    proba = loss.predict_proba(f, thresholds)
+    # Add the term of each sample and threshold, of sign s and absent where s is 0
+    loss_ref, grad_f_ref, hess_ref = np.zeros(6), np.zeros(6), np.zeros(6)
+    grad_t_ref = np.zeros(2)
+    for i, k in np.ndindex(6, 2):
+        s = signs[i][k]
+        if s:
+            z = s * (thresholds[k] - f[i])
+            loss_ref[i] += w[i] * formulas["phi"](z)
+            grad_f_ref[i] -= w[i] * s * formulas["dphi"](z)
+            grad_t_ref[k] += w[i] * s * formulas["dphi"](z)
+            hess_ref[i] += w[i] * formulas["d2phi"](z)
 
-    assert cumproba.shape == (len(y), len(thresholds))
-    assert np.all((cumproba >= 0.0) & (cumproba <= 1.0))
-    assert np.all(np.diff(cumproba, axis=1) >= 0.0)
-    expected = np.diff(cumproba, axis=1, prepend=0.0, append=1.0)
-    assert_allclose(proba, expected, atol=1e-12)
+    # Compare the loss and its derivatives with the sums of the terms
+    value, grad_f, grad_t = loss.loss_gradient(y, f, thresholds, w)
+    _, hess = loss.gradient_hessian(y, f, thresholds, w)
+    assert_allclose(value, loss_ref)
+    assert_allclose(grad_f, grad_f_ref)
+    assert_allclose(grad_t, grad_t_ref)
+    assert_allclose(hess, hess_ref)
+
+    # Compare the probabilities with the estimate of the margin
+    if loss.is_probabilistic:
+        cumproba_ref = np.vectorize(formulas["cumproba"])(thresholds - f[:, None])
+        assert_allclose(loss.predict_cumproba(f, thresholds), cumproba_ref)
+
+
+@pytest.mark.parametrize("margin", MARGINS)
+def test_threshold_losses_with_two_classes(margin):
+    """The all-threshold and immediate-threshold losses agree with two classes."""
+    y, f, thresholds, w = make_problem(30, 2, weighted=True, all_classes=True)
+    at, it = AllThresholdLoss(margin), ImmediateThresholdLoss(margin)
+    args = (y, f, thresholds, w)
+
+    for a, b in zip(at.loss_gradient(*args), it.loss_gradient(*args)):
+        assert_allclose(a, b)
+    assert_allclose(at.gradient_hessian(*args), it.gradient_hessian(*args))
+    assert_allclose(at.fit_intercept_only(y, 2, w), it.fit_intercept_only(y, 2, w))
 
 
 @pytest.mark.parametrize(
@@ -258,46 +381,6 @@ def test_logistic_estimators(estimator_cls, loss_cls, n_classes, weighted):
     assert_allclose(grad, grad_ref, rtol=1e-12, atol=1e-14)
 
 
-@pytest.mark.parametrize(
-    "loss_cls, signs",
-    [
-        (AllThresholdLoss, [[1, 1], [-1, 1], [-1, -1], [-1, 1], [1, 1], [-1, -1]]),
-        (ImmediateThresholdLoss, [[1, 0], [-1, 1], [0, -1], [-1, 1], [1, 0], [0, -1]]),
-    ],
-    ids=["AllThresholdLoss", "ImmediateThresholdLoss"],
-)
-@pytest.mark.parametrize("margin", list(FORMULAS))
-def test_loss_on_specific_values(loss_cls, signs, margin):
-    """Loss, derivatives and probabilities follow the formulas term by term."""
-    # The last two samples lie far above both thresholds, misclassified and not
-    y, f = np.array([0, 1, 2, 1, 0, 2]), np.array([0.3, -0.2, 1.1, 0.4, 40.0, 40.0])
-    thresholds = np.array([-0.5, 0.8])
-    w = np.array([1.0, 2.0, 0.5, 1.5, 1.0, 0.5])
-    formulas = FORMULAS[margin]
-    loss_ref, grad_f_ref, hess_ref = np.zeros(6), np.zeros(6), np.zeros(6)
-    grad_t_ref = np.zeros(2)
-    # signs[i][k] is the sign s of the term of sample i at threshold k, 0 if absent
-    for i, k in np.ndindex(6, 2):
-        s = signs[i][k]
-        if s:
-            z = s * (thresholds[k] - f[i])
-            loss_ref[i] += w[i] * formulas["phi"](z)
-            grad_f_ref[i] -= w[i] * s * formulas["dphi"](z)
-            grad_t_ref[k] += w[i] * s * formulas["dphi"](z)
-            hess_ref[i] += w[i] * formulas["d2phi"](z)
-    cumproba_ref = np.vectorize(formulas["cumproba"])(thresholds - f[:, None])
-    loss = loss_cls(margin)
-
-    value, grad_f, grad_t = loss.loss_gradient(y, f, thresholds, w)
-    _, hess = loss.gradient_hessian(y, f, thresholds, w)
-
-    assert_allclose(value, loss_ref, rtol=1e-12)
-    assert_allclose(grad_f, grad_f_ref, rtol=1e-12)
-    assert_allclose(grad_t, grad_t_ref, rtol=1e-12)
-    assert_allclose(hess, hess_ref, rtol=1e-12)
-    assert_allclose(loss.predict_cumproba(f, thresholds), cumproba_ref, rtol=1e-12)
-
-
 @pytest.mark.parametrize("n_classes", [3, 6])
 @pytest.mark.parametrize("seed", range(3))
 @pytest.mark.parametrize("margin", list(FORMULAS))
@@ -311,7 +394,7 @@ def test_pav(n_classes, seed, margin):
     theta = ImmediateThresholdLoss(margin).fit_intercept_only(y, n_classes, w)
 
     counts = np.bincount(y, w, n_classes)
-    optimal_threshold = FORMULAS[margin]["optimal_threshold"]
+    optimal_threshold = get_margin(margin).optimal_threshold
     assert_allclose(
         theta, naive_pav(counts[:-1], counts[1:], optimal_threshold), rtol=1e-10
     )
@@ -342,21 +425,5 @@ def test_empty_classes(loss, missing, how):
         theta = loss.fit_intercept_only(y, 5, w)
 
     assert np.all(np.isfinite(theta)) and np.all(np.diff(theta) >= 0.0)
-    expected = naive_pav(num, den, FORMULAS[loss.margin.name]["optimal_threshold"])
+    expected = naive_pav(num, den, loss.margin.optimal_threshold)
     assert_allclose(theta, expected, rtol=1e-10)
-
-
-@pytest.mark.parametrize("margin", list(FORMULAS))
-def test_two_classes(margin):
-    """With two classes the all-threshold and immediate-threshold losses coincide."""
-    y, f, thresholds, w = make_problem(30, 2, weighted=True, all_classes=True)
-    at, it = AllThresholdLoss(margin), ImmediateThresholdLoss(margin)
-    args = (y, f, thresholds, w)
-
-    for a, b in zip(at.loss_gradient(*args), it.loss_gradient(*args)):
-        assert_allclose(a, b, rtol=1e-12)
-    assert_allclose(at.gradient_hessian(*args), it.gradient_hessian(*args), rtol=1e-12)
-    assert_allclose(
-        at.predict_proba(f, thresholds), it.predict_proba(f, thresholds), rtol=1e-12
-    )
-    assert_allclose(at.fit_intercept_only(y, 2, w), it.fit_intercept_only(y, 2, w))

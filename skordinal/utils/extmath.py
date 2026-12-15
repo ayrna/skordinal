@@ -1,6 +1,10 @@
 """Mathematical utilities shared across ordinal classifiers."""
 
+from __future__ import annotations
+
 import numpy as np
+from numpy.typing import ArrayLike, NDArray
+from scipy.optimize import isotonic_regression
 from sklearn.utils import check_array
 from sklearn.utils.extmath import softmax
 
@@ -38,152 +42,192 @@ def _check_cumproba(cumproba):
         cumproba, ensure_2d=True, dtype=np.float64, input_name="cumproba"
     )
 
-    if cumproba.min() < 0.0 or cumproba.max() > 1.0:
-        raise ValueError(
-            f"cumproba entries must lie in [0, 1], got range "
-            f"[{cumproba.min():.4g}, {cumproba.max():.4g}]."
-        )
+    if cumproba.max() > 1.0:
+        raise ValueError(f"cumproba contains values greater than 1: {cumproba.max()}")
+    if cumproba.min() < 0.0:
+        raise ValueError(f"cumproba contains values lower than 0: {cumproba.min()}")
 
     return cumproba
 
 
-_REPAIR_CHUNK_ELEMENTS = 2**21
+_REPAIR_CHUNK_ELEMENTS = 2**18
+_REPAIR_MAX_BATCH_COLUMNS = 32
 
 
 def _isotonic_repair(cumproba, diffs):
-    """Repair non-monotonic rows of an already validated cumproba matrix.
-
-    ``diffs`` is the caller's ``np.diff(cumproba, axis=1)``, passed in so
-    it is not recomputed here.
-    """
+    """Repair the non-monotonic rows of an already validated matrix."""
     repaired = cumproba.copy()
-    # Refit only violating rows; isotonic regression leaves monotone
-    # in-range rows unchanged
     rows = np.flatnonzero((diffs < 0.0).any(axis=1))
     n_cols = cumproba.shape[1]
-    # Bound the (chunk, n_cols, n_cols) work array
-    chunk = max(1, _REPAIR_CHUNK_ELEMENTS // n_cols**2)
-    for start in range(0, rows.size, chunk):
-        idx = rows[start : start + chunk]
-        repaired[idx] = _isotonic_min_max(cumproba[idx])
+    if n_cols > _REPAIR_MAX_BATCH_COLUMNS:
+        # The compiled scalar routine is faster on wide rows.
+        for row in rows:
+            fitted = isotonic_regression(cumproba[row]).x
+            np.clip(fitted, 0.0, 1.0, out=repaired[row])
+        return repaired
+
+    # Bound the size of each batched work array.
+    chunk_size = max(1, _REPAIR_CHUNK_ELEMENTS // n_cols)
+    for start in range(0, rows.size, chunk_size):
+        chunk = rows[start : start + chunk_size]
+        fitted = _batched_isotonic_regression(cumproba[chunk])
+        repaired[chunk] = np.clip(fitted, 0.0, 1.0)
     return repaired
 
 
-def _isotonic_min_max(values):
-    """Fit non-decreasing least squares to each row, clipped to ``[0, 1]``.
+def _batched_isotonic_regression(values: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Apply Busing's pool-adjacent-violators algorithm across independent rows.
 
-    Evaluates the min-max formula ``fit[i] = max_{j<=i} min_{k>=i}
-    mean(values[j..k])`` (Barlow, Bartholomew, Bremner and Brunk, 1972,
-    Statistical Inference under Order Restrictions, chapter 1) with cumulative sums for all rows at once. Clipping
-    the unconstrained fit gives the fit bounded to ``[0, 1]``.
+    Pool forward before merging earlier blocks, as SciPy's scalar implementation
+    does. The addition order matters when block means are rounded.
     """
-    n_cols = values.shape[1]
-    csum = np.zeros((values.shape[0], n_cols + 1))
-    np.cumsum(values, axis=1, out=csum[:, 1:])
-    start = np.arange(n_cols)[:, None]
-    stop = np.arange(n_cols)[None, :]
-    # means[r, j, k] is the mean of values[r, j..k] and is used for j <= k
-    sizes = np.maximum(stop - start + 1, 1)
-    means = (csum[:, None, 1:] - csum[:, :-1, None]) / sizes
-    fit = np.empty_like(values)
-    for i in range(n_cols):
-        fit[:, i] = means[:, : i + 1, i:].min(axis=2).max(axis=1)
-    return np.clip(fit, 0.0, 1.0)
+    n_rows, width = values.shape
+    means = np.empty_like(values)
+    weights = np.empty(values.shape, dtype=np.intp)
+    starts = np.empty(values.shape, dtype=np.intp)
+    means[:, 0] = values[:, 0]
+    weights[:, 0] = 1
+    starts[:, 0] = 0
+    last_block = np.zeros(n_rows, dtype=np.intp)
+    next_position = np.ones(n_rows, dtype=np.intp)
+
+    rows = np.flatnonzero(next_position < width)
+    while rows.size:
+        position = next_position[rows]
+        block = last_block[rows] + 1
+        mean = values[rows, position]
+        weight = np.ones(rows.size, dtype=np.intp)
+        start = position.copy()
+
+        violations = np.flatnonzero(means[rows, block - 1] >= mean)
+        if violations.size:
+            pooled_rows = rows[violations]
+            previous = block[violations] - 1
+            previous_weight = weights[pooled_rows, previous]
+            total = means[pooled_rows, previous] * previous_weight + mean[violations]
+            block[violations] = previous
+            start[violations] = starts[pooled_rows, previous]
+            weight[violations] += previous_weight
+            mean[violations] = total / weight[violations]
+
+            forward = np.arange(violations.size)
+            while forward.size:
+                forward = forward[position[violations[forward]] < width - 1]
+                destinations = violations[forward]
+                following = values[pooled_rows[forward], position[destinations] + 1]
+                merge = mean[destinations] >= following
+                forward = forward[merge]
+                destinations = destinations[merge]
+                position[destinations] += 1
+                weight[destinations] += 1
+                total[forward] += following[merge]
+                mean[destinations] = total[forward] / weight[destinations]
+
+            backward = np.arange(violations.size)
+            while backward.size:
+                backward = backward[block[violations[backward]] > 0]
+                destinations = violations[backward]
+                previous = block[destinations] - 1
+                previous_mean = means[pooled_rows[backward], previous]
+                merge = previous_mean >= mean[destinations]
+                backward = backward[merge]
+                destinations = destinations[merge]
+                previous = previous[merge]
+                previous_weight = weights[pooled_rows[backward], previous]
+                total[backward] += previous_mean[merge] * previous_weight
+                weight[destinations] += previous_weight
+                mean[destinations] = total[backward] / weight[destinations]
+                block[destinations] = previous
+                start[destinations] = starts[pooled_rows[backward], previous]
+
+        means[rows, block] = mean
+        weights[rows, block] = weight
+        starts[rows, block] = start
+        last_block[rows] = block
+        next_position[rows] = position + 1
+        rows = rows[next_position[rows] < width]
+
+    # Fill each column from the most recent block start in its row.
+    index = np.zeros(values.shape, dtype=np.intp)
+    rows, blocks = np.nonzero(np.arange(width) <= last_block[:, None])
+    index[rows, starts[rows, blocks]] = blocks
+    np.maximum.accumulate(index, axis=1, out=index)
+    return means[np.arange(n_rows)[:, None], index]
 
 
-def repair_cumproba(cumproba):
-    """Apply row-wise isotonic regression to enforce monotonicity in [0, 1].
+def repair_cumproba(cumproba: ArrayLike) -> NDArray[np.float64]:
+    """Project each row onto the non-decreasing sequences by isotonic regression.
 
-    Each row of ``cumproba`` is independently fitted with isotonic regression
-    bounded to ``[0, 1]`` and required to be non-decreasing. The returned
-    array has the same shape as the input.
-
-    This is the canonical primitive for repairing cumulative probability
-    outputs produced by ordinal classifiers whose backends (e.g. raw sigmoid,
-    independent binary boosters) do not guarantee monotonicity.
+    Each row becomes the closest non-decreasing row in the least-squares sense,
+    which stays in ``[0, 1]``. A non-decreasing row is returned unchanged.
 
     Parameters
     ----------
-    cumproba : array-like of shape (n_samples, n_thresholds)
-        Cumulative probabilities. Each entry should lie in ``[0, 1]``.
+    cumproba : array-like of shape (n_samples, n_classes - 1)
+        Cumulative probabilities in ``[0, 1]``.
 
     Returns
     -------
-    repaired : ndarray of shape (n_samples, n_thresholds), dtype np.float64
-        Each row is non-decreasing with values in ``[0, 1]``.
+    repaired : ndarray of shape (n_samples, n_classes - 1)
+        Non-decreasing cumulative probabilities.
 
     Raises
     ------
     ValueError
-        If ``cumproba`` is not 2-D, has zero columns, contains NaN /
-        inf values, or has any entry outside ``[0, 1]``. Upstream
-        ``ValueError`` from ``check_array`` (e.g. NaN inputs) is
-        propagated unchanged.
-
-    TypeError
-        If ``cumproba`` is a sparse matrix.
+        If ``cumproba`` is not 2-D, is empty, holds a non-finite value or has an
+        entry outside ``[0, 1]``.
 
     Examples
     --------
     >>> import numpy as np
     >>> from skordinal.utils.extmath import repair_cumproba
-    >>> raw = np.array([[0.4, 0.2, 0.7]])  # column 1 violates monotonicity
-    >>> repair_cumproba(raw)
+    >>> repair_cumproba(np.array([[0.4, 0.2, 0.7]]))
     array([[0.3, 0.3, 0.7]])
     """
     cumproba = _check_cumproba(cumproba)
     return _isotonic_repair(cumproba, np.diff(cumproba, axis=1))
 
 
-def proba_to_cumproba(proba):
+def proba_to_cumproba(proba: ArrayLike) -> NDArray[np.float64]:
     """Convert class-wise ``P(Y = k)`` to cumulative ``P(Y <= k)``.
 
-    Takes a matrix of class-wise probabilities ``P(Y = k | x)`` for
-    ``k = 1, ..., n_classes`` and returns the cumulative probabilities
-    ``P(Y <= k | x)`` for ``k = 1, ..., n_classes - 1``, i.e. all
-    partial row sums except the last (which is always 1).
-
-    This is the inverse of ``cumproba_to_proba``: for valid ``proba``
-    (non-negative rows summing to ~1),
-    ``cumproba_to_proba(proba_to_cumproba(proba))`` recovers ``proba``
-    up to floating-point error. The result is clipped to ``[0, 1]`` (a
-    cumulative sum can drift a few ulps above 1) so it stays valid
-    input for ``repair_cumproba`` and ``cumproba_to_proba``.
-
-    It does not validate its input; callers must pass valid
-    probability rows.
+    The cumulative probabilities are the partial row sums without the last
+    one, clipped to ``[0, 1]``, which rounding can exceed.
 
     Parameters
     ----------
-    proba : array-like of shape (n_samples, n_classes), dtype float
-        Class-wise probabilities. Each row should be non-negative and
-        sum to ~1.
+    proba : array-like of shape (n_samples, n_classes)
+        Class probabilities, each row non-negative and summing to one.
 
     Returns
     -------
-    cumproba : ndarray of shape (n_samples, n_classes - 1), dtype np.float64
-        Cumulative probabilities. Each row is non-decreasing with
-        values in ``[0, 1]`` for valid input.
+    cumproba : ndarray of shape (n_samples, n_classes - 1)
+        Cumulative probabilities.
+
+    Raises
+    ------
+    ValueError
+        If ``proba`` is not 2-D, is empty or holds a non-finite value.
 
     Examples
     --------
     >>> import numpy as np
-    >>> from skordinal.utils.extmath import (
-    ...     proba_to_cumproba, cumproba_to_proba
-    ... )
-    >>> P = np.array([[0.2, 0.3, 0.4, 0.1]])
-    >>> proba_to_cumproba(P)
+    >>> from skordinal.utils.extmath import cumproba_to_proba, proba_to_cumproba
+    >>> proba = np.array([[0.2, 0.3, 0.4, 0.1]])
+    >>> proba_to_cumproba(proba)
     array([[0.2, 0.5, 0.9]])
-    >>> np.allclose(cumproba_to_proba(proba_to_cumproba(P)), P)
+    >>> np.allclose(cumproba_to_proba(proba_to_cumproba(proba)), proba)
     True
     """
-    proba = np.asarray(proba, dtype=np.float64)
+    proba = check_array(proba, dtype=np.float64, input_name="proba")
     cumproba = np.cumsum(proba, axis=1)[:, :-1]
     np.clip(cumproba, 0.0, 1.0, out=cumproba)
     return cumproba
 
 
-def cumproba_to_proba(cumproba, repair=True):
+def cumproba_to_proba(
+    cumproba: ArrayLike, *, repair: bool = True
+) -> NDArray[np.float64]:
     """Convert cumulative ``P(Y <= k)`` to class-wise ``P(Y = k)``.
 
     Takes a matrix of cumulative probabilities ``P(Y <= k | x)`` for
@@ -248,8 +292,8 @@ def cumproba_to_proba(cumproba, repair=True):
         diffs = np.diff(cumproba, axis=1)
         if (diffs < 0.0).any():
             raise ValueError(
-                f"cumproba rows must be non-decreasing, got minimum diff "
-                f"{diffs.min():.4g}."
+                "cumproba rows must be non-decreasing; got a minimum difference "
+                f"of {diffs.min()}."
             )
         class_proba[:, 0] = cumproba[:, 0]
         class_proba[:, 1:-1] = diffs

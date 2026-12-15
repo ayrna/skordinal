@@ -1,4 +1,4 @@
-"""Losses of the threshold models and their abstract base."""
+"""This module contains loss classes suitable for fitting."""
 
 from __future__ import annotations
 
@@ -11,32 +11,62 @@ from skordinal.utils.extmath import cumproba_to_proba
 
 
 class BaseLoss(ABC):
-    """Loss of a threshold model, written on the margins ``eta_ik = theta_k - f_i``.
+    """Abstract base class for a loss function of threshold models.
 
-    A threshold model scores sample ``i`` with a latent projection ``f_i``, the
-    ``raw_prediction`` of scikit-learn's losses, and places ``K - 1`` ordered
-    thresholds ``theta`` between its ``K`` classes. ``F(eta_ik)`` estimates the
-    probability of the low event ``Y <= k``, so a larger ``f`` always means a
-    larger class. Each loss is a function of the margins, and what it returns
-    is already differentiated with respect to ``f`` and ``theta``, so that the
-    estimators only chain through their own parameters (``X @ w``, a booster, a
+    A threshold model scores sample ``i`` with a projection ``f_i``, the
+    ``raw_prediction``, and separates its ``n_classes`` classes with
+    ``n_classes - 1`` thresholds ``theta``. A loss is a function of the margins
+    ``eta_ik = theta_k - f_i``, and a larger ``eta_ik`` favors the classes up
+    to ``k``, so a larger ``f_i`` always means a larger class. Its derivatives
+    are taken with respect to ``f`` and ``theta``, so that each estimator
+    chains them through its own parameters (``X @ coef``, a booster, a
     network).
 
     Conventions shared by every loss.
 
-    - ``y_true`` holds class indices ``0, ..., K - 1`` (``intp``),
-      ``raw_prediction`` has shape ``(n_samples,)`` and ``thresholds`` shape
-      ``(n_classes - 1,)``, all ``float64`` ndarrays, with ``n_samples >= 1``,
-      some positive weight and ``n_classes >= 2``. Nothing is validated or
-      converted, except by ``cumproba_to_proba`` in :meth:`predict_proba`.
-    - Per-sample outputs are already multiplied by ``sample_weight``, and only
-      the gradient in the thresholds is summed over samples, so the estimator
-      forms ``J = loss.sum() / n + penalty``.
-    - A loss holds no state. It is built from the estimator's parameters.
+    - ``y_true.shape = sample_weight.shape = (n_samples,)``
+    - ``raw_prediction.shape = (n_samples,)``
+    - ``thresholds.shape = (n_classes - 1,)``
+    - ``y_true`` holds class indices ``0, ..., n_classes - 1`` (``intp``) and
+      the other arrays are ``float64``, with ``n_samples >= 1``, some positive
+      weight and ``n_classes >= 2``. Nothing is validated or converted.
+    - The outputs of each sample are multiplied by its weight and not summed,
+      while those in ``thresholds`` are summed over samples.
+    - A loss holds no state beyond its parameters.
 
-    Subclasses implement the abstract methods. This class derives :meth:`loss`
-    and :meth:`predict_proba` from them.
+    Attributes
+    ----------
+    decision : {"threshold"}
+        Rule of ``predict``, ``"threshold"`` for the class whose index is the
+        number of thresholds that the projection exceeds.
+
+    is_convex : bool
+        Whether the loss is convex in the margins of each sample.
+
+    has_hessian : bool
+        Whether a Newton solver can use the second derivatives of
+        :meth:`gradient_hessian`.
+
+    is_probabilistic : bool
+        Whether :meth:`predict_cumproba` and :meth:`predict_proba` are defined.
+
+    ordered_thresholds : bool
+        Whether the thresholds must be non-decreasing.
     """
+
+    has_hessian = True
+    is_probabilistic = True
+    ordered_thresholds = True
+
+    @property
+    @abstractmethod
+    def decision(self) -> str:
+        """Rule of ``predict``, ``"threshold"``."""
+
+    @property
+    @abstractmethod
+    def is_convex(self) -> bool:
+        """Whether the loss is convex in the margins of each sample."""
 
     def loss(
         self,
@@ -45,26 +75,26 @@ class BaseLoss(ABC):
         thresholds: np.ndarray,
         sample_weight: np.ndarray | None = None,
     ) -> np.ndarray:
-        """Return the weighted loss of each sample.
+        """Compute the pointwise loss value for each input.
 
         Parameters
         ----------
-        y_true : ndarray of shape (n_samples,)
-            Class indices in ``0, ..., n_classes - 1``.
+        y_true : array of shape (n_samples,)
+            Observed, true target values.
 
-        raw_prediction : ndarray of shape (n_samples,)
-            Latent projection ``f`` of each sample.
+        raw_prediction : array of shape (n_samples,)
+            Raw prediction values (in link space).
 
-        thresholds : ndarray of shape (n_classes - 1,)
-            Ordered thresholds.
+        thresholds : array of shape (n_classes - 1,)
+            Thresholds on the projection that separate consecutive classes.
 
-        sample_weight : ndarray of shape (n_samples,), default=None
-            Weight of each sample, ``None`` for unit weights.
+        sample_weight : None or array of shape (n_samples,)
+            Sample weights.
 
         Returns
         -------
-        loss : ndarray of shape (n_samples,)
-            ``sample_weight[i] * l_i``, not summed over samples.
+        loss : array of shape (n_samples,)
+            Element-wise loss function.
         """
         return self.loss_gradient(y_true, raw_prediction, thresholds, sample_weight)[0]
 
@@ -76,32 +106,32 @@ class BaseLoss(ABC):
         thresholds: np.ndarray,
         sample_weight: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Return the weighted loss and its gradients in one pass.
+        """Compute loss and gradient w.r.t. raw_prediction and thresholds.
 
         Parameters
         ----------
-        y_true : ndarray of shape (n_samples,)
-            Class indices in ``0, ..., n_classes - 1``.
+        y_true : array of shape (n_samples,)
+            Observed, true target values.
 
-        raw_prediction : ndarray of shape (n_samples,)
-            Latent projection ``f`` of each sample.
+        raw_prediction : array of shape (n_samples,)
+            Raw prediction values (in link space).
 
-        thresholds : ndarray of shape (n_classes - 1,)
-            Ordered thresholds.
+        thresholds : array of shape (n_classes - 1,)
+            Thresholds on the projection that separate consecutive classes.
 
-        sample_weight : ndarray of shape (n_samples,), default=None
-            Weight of each sample, ``None`` for unit weights.
+        sample_weight : None or array of shape (n_samples,)
+            Sample weights.
 
         Returns
         -------
-        loss : ndarray of shape (n_samples,)
-            ``sample_weight[i] * l_i``, not summed over samples.
+        loss : array of shape (n_samples,)
+            Element-wise loss function.
 
-        gradient : ndarray of shape (n_samples,)
-            Derivative of ``loss`` with respect to ``raw_prediction``.
+        gradient : array of shape (n_samples,)
+            Element-wise gradients.
 
-        threshold_gradient : ndarray of shape (n_classes - 1,)
-            Derivative of ``loss.sum()`` with respect to ``thresholds``.
+        threshold_gradient : array of shape (n_classes - 1,)
+            Gradient of the summed loss w.r.t. thresholds.
         """
 
     @abstractmethod
@@ -112,75 +142,72 @@ class BaseLoss(ABC):
         thresholds: np.ndarray,
         sample_weight: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
-        """Return the first and second derivatives of each sample's loss in ``f``.
-
-        Samples do not interact, so the second derivatives are the diagonal of
-        the Hessian. Both are what XGBoost and LightGBM take as the gradient and
-        Hessian of a custom objective.
+        """Compute gradient and hessian of loss w.r.t raw_prediction.
 
         Parameters
         ----------
-        y_true : ndarray of shape (n_samples,)
-            Class indices in ``0, ..., n_classes - 1``.
+        y_true : array of shape (n_samples,)
+            Observed, true target values.
 
-        raw_prediction : ndarray of shape (n_samples,)
-            Latent projection ``f`` of each sample.
+        raw_prediction : array of shape (n_samples,)
+            Raw prediction values (in link space).
 
-        thresholds : ndarray of shape (n_classes - 1,)
-            Ordered thresholds.
+        thresholds : array of shape (n_classes - 1,)
+            Thresholds on the projection that separate consecutive classes.
 
-        sample_weight : ndarray of shape (n_samples,), default=None
-            Weight of each sample, ``None`` for unit weights.
+        sample_weight : None or array of shape (n_samples,)
+            Sample weights.
 
         Returns
         -------
-        gradient : ndarray of shape (n_samples,)
-            Derivative of ``loss`` with respect to ``raw_prediction``.
+        gradient : arrays of shape (n_samples,)
+            Element-wise gradients.
 
-        hessian : ndarray of shape (n_samples,)
-            Second derivative of ``loss`` with respect to ``raw_prediction``.
+        hessian : arrays of shape (n_samples,)
+            Element-wise hessians.
         """
 
     @abstractmethod
     def predict_cumproba(
         self, raw_prediction: np.ndarray, thresholds: np.ndarray
     ) -> np.ndarray:
-        """Return the estimates of ``P(Y <= k)`` at every threshold.
+        """Predict cumulative class probabilities.
 
         Parameters
         ----------
-        raw_prediction : ndarray of shape (n_samples,)
-            Latent projection ``f`` of each sample.
+        raw_prediction : array of shape (n_samples,)
+            Raw prediction values (in link space).
 
-        thresholds : ndarray of shape (n_classes - 1,)
-            Ordered thresholds.
+        thresholds : array of shape (n_classes - 1,)
+            Thresholds on the projection that separate consecutive classes.
 
         Returns
         -------
-        cumproba : ndarray of shape (n_samples, n_classes - 1)
-            Estimate of ``P(Y <= k)`` for each sample and threshold ``k``.
+        cumproba : array of shape (n_samples, n_classes - 1)
+            Probability that each sample belongs to class ``k`` or a lower one,
+            in column ``k``.
         """
 
     def predict_proba(
         self, raw_prediction: np.ndarray, thresholds: np.ndarray
     ) -> np.ndarray:
-        """Return the probability of each class.
+        """Predict probabilities.
 
         The cumulative probabilities of :meth:`predict_cumproba` are made
         non-decreasing by isotonic regression where needed and differenced.
 
         Parameters
         ----------
-        raw_prediction : ndarray of shape (n_samples,)
-            Latent projection ``f`` of each sample.
+        raw_prediction : array of shape (n_samples,)
+            Raw prediction values (in link space).
 
-        thresholds : ndarray of shape (n_classes - 1,)
-            Ordered thresholds.
+        thresholds : array of shape (n_classes - 1,)
+            Thresholds on the projection that separate consecutive classes.
 
         Returns
         -------
-        proba : ndarray of shape (n_samples, n_classes)
-            Probability of each class for each sample, with rows summing to one.
+        proba : array of shape (n_samples, n_classes)
+            Element-wise class probabilities.
         """
         return cumproba_to_proba(self.predict_cumproba(raw_prediction, thresholds))
 
@@ -191,42 +218,39 @@ class BaseLoss(ABC):
         n_classes: int,
         sample_weight: np.ndarray | None = None,
     ) -> np.ndarray:
-        """Return the optimal thresholds without covariates, at ``f = 0``.
+        """Compute the thresholds of an intercept-only model.
 
-        It deviates from scikit-learn's ``fit_intercept_only`` in two ways.
-        ``n_classes`` is explicit, because a loss holds no number of classes, and
-        the result is the ``n_classes - 1`` thresholds, not a scalar or one
-        intercept per class.
-        A class without mass counts as half a sample of the mean positive weight,
-        so the result is finite and depends on the weights only through their
-        ratios, and with every class present it is the exact optimum.
+        This can be used as initial estimates of the thresholds, i.e. before the
+        first iteration in fit. A class without mass counts as half a sample of
+        the mean positive weight, so the thresholds are finite and depend on the
+        weights only through their ratios.
 
         Parameters
         ----------
-        y_true : ndarray of shape (n_samples,)
-            Class indices in ``0, ..., n_classes - 1``.
+        y_true : array-like of shape (n_samples,)
+            Observed, true target values.
 
         n_classes : int
-            Number of classes, explicit because a class may have no sample.
+            The number of classes for classification. It is passed because a
+            class may have no sample.
 
-        sample_weight : ndarray of shape (n_samples,), default=None
-            Weight of each sample, ``None`` for unit weights.
+        sample_weight : None or array of shape (n_samples,)
+            Sample weights.
 
         Returns
         -------
-        thresholds : ndarray of shape (n_classes - 1,)
-            Optimal thresholds.
+        thresholds : array of shape (n_classes - 1,)
+            Thresholds of an intercept-only model.
         """
 
 
 def _pav(log_num, log_den):
     """Return the log-ratios ``log(num[k] / den[k])`` pooled until non-decreasing.
-
     The masses are given in log scale. Pool adjacent violators merges a block
     with the one before it while that one has a larger log-ratio, adding their
-    masses. A margin's optimal threshold is non-decreasing in the log-ratio, so
-    it maps the pooled log-ratios to the ordered minimisers of a separable
-    threshold problem.
+    masses. The optimal threshold of a margin penalty function is non-decreasing
+    in the log-ratio, so it maps the pooled log-ratios to the ordered minimizers
+    of a separable threshold problem.
     """
     blocks = []
     for k, (num, den) in enumerate(zip(log_num, log_den)):
@@ -243,10 +267,31 @@ def _pav(log_num, log_den):
 
 
 class _BaseThresholdLoss(BaseLoss):
-    """The margin, probabilities and intercept-only fit of both threshold losses."""
+    """Base class for the threshold losses of Rennie and Srebro.
+
+    A threshold loss sums a margin penalty function of the signed margins of
+    some thresholds, so it is convex, and the margin penalty function gives
+    ``has_hessian`` and ``is_probabilistic``.
+
+    Parameters
+    ----------
+    margin : {"logistic", "exponential", "smooth_hinge", "squared_hinge"} or \
+            BaseMargin, default="logistic"
+        Margin penalty function ``phi``.
+
+    Attributes
+    ----------
+    margin : BaseMargin
+        The margin penalty function.
+    """
+
+    decision = "threshold"
+    is_convex = True
 
     def __init__(self, margin: str | BaseMargin = "logistic"):
         self.margin = get_margin(margin)
+        self.has_hessian = self.margin.has_hessian
+        self.is_probabilistic = self.margin.is_probabilistic
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}(margin={self.margin.name!r})"
@@ -254,8 +299,27 @@ class _BaseThresholdLoss(BaseLoss):
     def predict_cumproba(
         self, raw_prediction: np.ndarray, thresholds: np.ndarray
     ) -> np.ndarray:
-        """Return the margin's estimate of ``P(Y <= k)`` at every threshold."""
-        return self.margin.cumproba(thresholds - raw_prediction[:, None])
+        """Predict cumulative class probabilities.
+
+        They are ``margin.cumproba(eta)``.
+
+        Parameters
+        ----------
+        raw_prediction : array of shape (n_samples,)
+            Raw prediction values (in link space).
+
+        thresholds : array of shape (n_classes - 1,)
+            Thresholds on the projection that separate consecutive classes.
+
+        Returns
+        -------
+        cumproba : array of shape (n_samples, n_classes - 1)
+            Probability that each sample belongs to class ``k`` or a lower one,
+            in column ``k``.
+        """
+        return self.margin.cumproba(  # type: ignore[attr-defined]
+            thresholds - raw_prediction[:, None]
+        )
 
     @abstractmethod
     def _pairs(self, log_masses):
@@ -267,13 +331,33 @@ class _BaseThresholdLoss(BaseLoss):
         n_classes: int,
         sample_weight: np.ndarray | None = None,
     ) -> np.ndarray:
-        """Return the ordered optimal thresholds at ``f = 0``, in closed form.
+        """Compute the thresholds of an intercept-only model.
 
         Each threshold is ``margin.optimal_threshold`` of the log-ratio of the
         class masses on its two sides, ordered with pool adjacent violators.
-        Pooled thresholds are tied, and a tie is a zero parameter with zero
-        gradient in ``_params_to_thresholds``, which no solver moves, so a
-        consumer with that parametrisation separates the ties before it starts.
+        Pooled thresholds are tied, and a tie has a zero gradient in the
+        parameters of ``_params_to_thresholds``, so a consumer with that
+        parametrization separates the ties first.
+        A class without mass counts as half a sample of the mean positive weight,
+        so the thresholds are finite and depend on the weights only through
+        their ratios.
+
+        Parameters
+        ----------
+        y_true : array-like of shape (n_samples,)
+            Observed, true target values.
+
+        n_classes : int
+            The number of classes for classification. It is passed because a
+            class may have no sample.
+
+        sample_weight : None or array of shape (n_samples,)
+            Sample weights.
+
+        Returns
+        -------
+        thresholds : array of shape (n_classes - 1,)
+            Thresholds of an intercept-only model.
         """
         counts = np.bincount(y_true, sample_weight, n_classes).astype(np.float64)
         n_weighted = (
@@ -288,16 +372,22 @@ class _BaseThresholdLoss(BaseLoss):
 class AllThresholdLoss(_BaseThresholdLoss):
     """All-threshold loss ``sum_k phi(s_ik * eta_ik)`` over every threshold.
 
-    ``s_ik = +1`` if ``y_i <= k`` and ``-1`` otherwise, so every margin of a
-    sample is penalised. With the logistic margin it is the objective of
-    ``LogisticAT`` and with the exponential margin that of ORBoost-All. Threshold
-    ``k`` sees the mass of the classes up to ``k`` against the mass of the
-    classes above it, so its optima at ``f = 0`` are ordered by construction.
+    Here ``s_ik = +1`` if ``y_i <= k`` and ``-1`` otherwise. With the logistic
+    margin penalty function it is the objective of ``LogisticAT`` and with the
+    exponential one that of ORBoost-All. Threshold ``k`` weighs the classes up
+    to ``k`` against those above it, so the thresholds of an intercept-only
+    model are ordered by construction.
 
     Parameters
     ----------
-    margin : {"logistic", "exponential"} or BaseMargin, default="logistic"
-        Margin function ``phi``.
+    margin : {"logistic", "exponential", "smooth_hinge", "squared_hinge"} or \
+            BaseMargin, default="logistic"
+        Margin penalty function ``phi``.
+
+    Attributes
+    ----------
+    margin : BaseMargin
+        The margin penalty function.
 
     References
     ----------
@@ -317,7 +407,6 @@ class AllThresholdLoss(_BaseThresholdLoss):
         thresholds: np.ndarray,
         sample_weight: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Return the weighted loss and its gradients in ``f`` and ``thresholds``."""
         s = np.where(y_true[:, None] <= np.arange(len(thresholds)), 1.0, -1.0)
         z = s * (thresholds - raw_prediction[:, None])
         loss = self.margin.phi(z).sum(axis=1)
@@ -335,7 +424,6 @@ class AllThresholdLoss(_BaseThresholdLoss):
         thresholds: np.ndarray,
         sample_weight: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
-        """Return ``dl_i/df_i`` and ``d2l_i/df_i2`` of each sample."""
         above = y_true[:, None] > np.arange(len(thresholds))
         g, h = self.margin.gradient_hessian(thresholds - raw_prediction[:, None], above)
         grad, hess = -g.sum(axis=1), h.sum(axis=1)
@@ -354,19 +442,26 @@ class AllThresholdLoss(_BaseThresholdLoss):
 class ImmediateThresholdLoss(_BaseThresholdLoss):
     """Immediate-threshold loss ``phi(eta_{i, y_i}) + phi(-eta_{i, y_i - 1})``.
 
-    Each sample only sees the threshold above its class (``k = y_i``, when
-    ``y_i < K - 1``) and the one below (``k = y_i - 1``, when ``y_i > 0``).
-    With the logistic margin it is the objective of ``LogisticIT`` and with the
-    exponential margin that of ORBoost-LR. Threshold ``k`` only depends on
-    the classes ``k`` and ``k + 1``, so its optima need not be ordered and are
-    ordered with pool adjacent violators. The probabilities apply the margin's
-    estimate to every threshold, as the all-threshold loss does, and are a
-    heuristic, because each sample only informs its two adjacent thresholds.
+    Each sample only sees the threshold above its class (``k = y_i``, if
+    ``y_i < n_classes - 1``) and the one below (``k = y_i - 1``, if
+    ``y_i > 0``). With the logistic margin penalty function it is the objective
+    of ``LogisticIT`` and with the exponential one that of ORBoost-LR.
+    Threshold ``k`` only weighs the classes ``k`` and ``k + 1``, so the
+    thresholds of an intercept-only model are ordered with pool adjacent
+    violators. The probabilities apply the estimate of the margin penalty
+    function to every threshold, as the all-threshold loss does, and are
+    heuristic, since each sample only informs its two adjacent thresholds.
 
     Parameters
     ----------
-    margin : {"logistic", "exponential"} or BaseMargin, default="logistic"
-        Margin function ``phi``.
+    margin : {"logistic", "exponential", "smooth_hinge", "squared_hinge"} or \
+            BaseMargin, default="logistic"
+        Margin penalty function ``phi``.
+
+    Attributes
+    ----------
+    margin : BaseMargin
+        The margin penalty function.
 
     References
     ----------
@@ -380,7 +475,7 @@ class ImmediateThresholdLoss(_BaseThresholdLoss):
     """
 
     def _adjacent(self, y_true, raw_prediction, thresholds):
-        """Return rows, thresholds and signed margins of the upper and lower terms."""
+        """Return rows, thresholds and signed margins of the terms above and below."""
         i_up = np.flatnonzero(y_true < len(thresholds))
         i_lo = np.flatnonzero(y_true > 0)
         k_up, k_lo = y_true[i_up], y_true[i_lo] - 1
@@ -395,7 +490,6 @@ class ImmediateThresholdLoss(_BaseThresholdLoss):
         thresholds: np.ndarray,
         sample_weight: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Return the weighted loss and its gradients in ``f`` and ``thresholds``."""
         upper, lower = self._adjacent(y_true, raw_prediction, thresholds)
         (i_up, k_up, z_up), (i_lo, k_lo, z_lo) = upper, lower
         d_up, d_lo = self.margin.derivatives(z_up)[0], self.margin.derivatives(z_lo)[0]
@@ -419,7 +513,6 @@ class ImmediateThresholdLoss(_BaseThresholdLoss):
         thresholds: np.ndarray,
         sample_weight: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
-        """Return ``dl_i/df_i`` and ``d2l_i/df_i2`` of each sample."""
         upper, lower = self._adjacent(y_true, raw_prediction, thresholds)
         (i_up, _, z_up), (i_lo, _, z_lo) = upper, lower
         d_up, h_up = self.margin.derivatives(z_up)
