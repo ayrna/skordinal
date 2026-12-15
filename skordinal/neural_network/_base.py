@@ -10,7 +10,7 @@ from sklearn.utils import check_random_state
 from sklearn.utils._param_validation import Interval, StrOptions
 from sklearn.utils.validation import check_is_fitted, validate_data
 
-from skordinal.utils._optimize import _check_optimize_result
+from skordinal.utils.optimize import _check_optimize_result
 from skordinal.utils.validation import (
     _compute_class_sample_weight,
     check_ordinal_targets,
@@ -155,7 +155,9 @@ class MLPBaseClassifier(ClassifierMixin, BaseEstimator, ABC):
         Y = np.zeros((n_samples, self.n_classes_))
         Y[np.arange(n_samples), y_encoded] = 1.0
 
-        sample_weight = _compute_class_sample_weight(self.class_weight, y)
+        sample_weight = _compute_class_sample_weight(
+            self.class_weight, self.classes_, y_encoded
+        )
 
         rng = check_random_state(self.random_state)
 

@@ -10,8 +10,8 @@ from sklearn.base import BaseEstimator, ClassifierMixin, _fit_context
 from sklearn.utils._param_validation import Interval, StrOptions
 from sklearn.utils.validation import check_is_fitted, validate_data
 
-from skordinal.utils._optimize import _check_optimize_result
 from skordinal.utils.extmath import cumproba_to_proba, repair_cumproba
+from skordinal.utils.optimize import _check_optimize_result
 from skordinal.utils.validation import (
     _compute_class_sample_weight,
     check_ordinal_targets,
@@ -391,7 +391,9 @@ default="gain"
             self, X, y, dtype=np.float64, ensure_all_finite="allow-nan"
         )
         self.classes_, y_enc = check_ordinal_targets(y)
-        sample_weight = _compute_class_sample_weight(self.class_weight, y)
+        sample_weight = _compute_class_sample_weight(
+            self.class_weight, self.classes_, y_enc
+        )
 
         # Start the thresholds at the logits of the cumulative class frequencies
         n_classes = len(self.classes_)

@@ -10,14 +10,14 @@ from sklearn.base import BaseEstimator, ClassifierMixin, _fit_context
 from sklearn.utils._param_validation import Interval, StrOptions
 from sklearn.utils.validation import check_is_fitted, validate_data
 
-from skordinal.utils._optimize import _check_optimize_result
 from skordinal.utils.extmath import (
+    _params_to_thresholds,
+    _thresholds_grad,
+    _thresholds_to_params,
     cumproba_to_proba,
-    params_to_thresholds,
     repair_cumproba,
-    thresholds_grad,
-    thresholds_to_params,
 )
+from skordinal.utils.optimize import _check_optimize_result
 from skordinal.utils.validation import (
     _compute_class_sample_weight,
     check_ordinal_targets,
@@ -222,7 +222,9 @@ class POM(ClassifierMixin, BaseEstimator):
         """
         X, y = validate_data(self, X, y, dtype=np.float64)
         self.classes_, y_enc = check_ordinal_targets(y)
-        sample_weight = _compute_class_sample_weight(self.class_weight, y)
+        sample_weight = _compute_class_sample_weight(
+            self.class_weight, self.classes_, y_enc
+        )
 
         n_samples, n_features = X.shape
         n_classes = len(self.classes_)
@@ -254,7 +256,7 @@ class POM(ClassifierMixin, BaseEstimator):
 
         self.n_iter_ = _check_optimize_result(self.solver, result, self.max_iter)
         self.coef_ = result.x[:n_features]
-        self.thresholds_ = params_to_thresholds(result.x[n_features:])
+        self.thresholds_ = _params_to_thresholds(result.x[n_features:])
         self.loss_ = float(result.fun)
 
         return self
@@ -418,7 +420,7 @@ class POM(ClassifierMixin, BaseEstimator):
         """Compute the NLL + L2 objective and its gradient."""
         w = params[:n_features]
         t = params[n_features:]
-        thresholds = params_to_thresholds(t)  # (K-1,)
+        thresholds = _params_to_thresholds(t)  # (K-1,)
         n_samples = X.shape[0]
 
         f = X @ w  # (n,)
@@ -468,7 +470,7 @@ class POM(ClassifierMixin, BaseEstimator):
         )[: n_classes - 1] / n_samples
 
         # Chain rule through the cumsum-of-squares threshold reparametrisation
-        grad_t = thresholds_grad(t, grad_b)
+        grad_t = _thresholds_grad(t, grad_b)
 
         return float(J), np.concatenate([grad_w, grad_t])
 
@@ -491,6 +493,6 @@ class POM(ClassifierMixin, BaseEstimator):
             # cauchit
             b_init = np.tan(math.pi * (quantiles - 0.5))
 
-        t = thresholds_to_params(b_init)
+        t = _thresholds_to_params(b_init)
 
         return np.concatenate([w, t])
