@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import cache
+
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy.optimize import isotonic_regression
@@ -54,13 +56,26 @@ _REPAIR_CHUNK_ELEMENTS = 2**18
 _REPAIR_MAX_BATCH_COLUMNS = 32
 
 
+@cache
+def _batch_pava_matches_scipy() -> bool:
+    """Check whether SciPy and NumPy round pooled sums identically."""
+    # SciPy may fuse multiply-add operations. These rows expose differing
+    # rounding during the initial merge and backward pooling, respectively.
+    probes = np.array([[0.5, 0.7, 0.1, 0.4, 1.0], [0.1, 0.1, 0.0, 0.1, 0.0]])
+    scalar = np.stack([isotonic_regression(row).x for row in probes])
+    return np.array_equal(_batched_isotonic_regression(probes), scalar)
+
+
 def _isotonic_repair(cumproba, diffs):
     """Repair the non-monotonic rows of an already validated matrix."""
     repaired = cumproba.copy()
     rows = np.flatnonzero((diffs < 0.0).any(axis=1))
+    if not rows.size:
+        return repaired
+
     n_cols = cumproba.shape[1]
-    if n_cols > _REPAIR_MAX_BATCH_COLUMNS:
-        # The compiled scalar routine is faster on wide rows.
+    if n_cols > _REPAIR_MAX_BATCH_COLUMNS or not _batch_pava_matches_scipy():
+        # Scalar PAVA is faster on wide rows and keeps SciPy's rounding.
         for row in rows:
             fitted = isotonic_regression(cumproba[row]).x
             np.clip(fitted, 0.0, 1.0, out=repaired[row])

@@ -119,6 +119,7 @@ def test_repair_cumproba_processes_rows_in_chunks(monkeypatch):
 
     rng = np.random.default_rng(0)
     raw = rng.random((50, 4))
+    monkeypatch.setattr(extmath, "_batch_pava_matches_scipy", lambda: True)
     expected = repair_cumproba(raw)
     batch_sizes = []
     batch = extmath._batched_isotonic_regression
@@ -132,6 +133,27 @@ def test_repair_cumproba_processes_rows_in_chunks(monkeypatch):
     assert_array_equal(repair_cumproba(raw), expected)
     assert len(batch_sizes) > 1
     assert max(batch_sizes) <= 3
+
+
+def test_repair_cumproba_uses_scipy_when_pooling_rounds_differently(monkeypatch):
+    from skordinal.utils import extmath
+
+    def alternate_rounding(row):
+        result = isotonic_regression(row)
+        separate = extmath._batched_isotonic_regression(row[np.newaxis, :])[0]
+        result.x = np.nextafter(separate, np.inf)
+        return result
+
+    matches = extmath._batch_pava_matches_scipy
+    matches.cache_clear()
+    monkeypatch.setattr(extmath, "isotonic_regression", alternate_rounding)
+    raw = np.array([[0.8, 0.4, 0.7], [0.2, 0.4, 0.7]])
+    try:
+        assert not matches()
+        expected = np.vstack([alternate_rounding(raw[0]).x, raw[1]])
+        assert_array_equal(repair_cumproba(raw), expected)
+    finally:
+        matches.cache_clear()
 
 
 def test_repair_cumproba_wide_rows_use_scalar_pava(monkeypatch):
