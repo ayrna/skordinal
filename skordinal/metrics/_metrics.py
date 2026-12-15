@@ -290,6 +290,173 @@ def average_mean_absolute_error(y_true, y_pred, *, labels=None, sample_weight=No
     {
         "y_true": ["array-like"],
         "y_pred": ["array-like"],
+        "labels": ["array-like", None],
+        "sample_weight": ["array-like", None],
+    },
+    prefer_skip_nested_validation=True,
+)
+def maximum_mean_absolute_error(y_true, y_pred, *, labels=None, sample_weight=None):
+    """Compute the maximum per-class mean absolute error.
+
+    Returns the largest per-class MAE, measured over class ranks, across
+    classes with at least one ground-truth sample. Useful for monitoring
+    the worst-performing class under imbalance.
+
+    Parameters
+    ----------
+    y_true : array-like of shape (n_samples,)
+        Ground truth labels.
+
+    y_pred : array-like of shape (n_samples,)
+        Predicted labels.
+
+    labels : array-like of shape (n_classes,), default=None
+        Classes in ascending ordinal order, covering every value in
+        ``y_true`` and ``y_pred``. If ``None``, inferred from the data,
+        which must then be numeric.
+
+    sample_weight : array-like of shape (n_samples,), default=None
+        Sample weights forwarded to the confusion matrix.
+
+    Returns
+    -------
+    score : float
+        Maximum per-class mean absolute error.
+
+    Notes
+    -----
+    Classes with no ground-truth samples are excluded from the maximum.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from skordinal.metrics import maximum_mean_absolute_error
+    >>> y_true = np.array([0, 0, 1, 2, 3, 0, 0])
+    >>> y_pred = np.array([0, 1, 1, 2, 3, 0, 1])
+    >>> maximum_mean_absolute_error(y_true, y_pred)
+    0.5
+    """
+    y_true, y_pred = _check_metric_inputs(y_true, y_pred)
+    sample_weight = _check_metric_weight(y_true, sample_weight)
+    labels = _resolve_ordinal_labels(y_true, y_pred, labels)
+    return float(
+        _per_class_mae(y_true, y_pred, labels=labels, sample_weight=sample_weight).max()
+    )
+
+
+@validate_params(
+    {
+        "y_true": ["array-like"],
+        "y_pred": ["array-like"],
+        "sample_weight": ["array-like", None],
+    },
+    prefer_skip_nested_validation=True,
+)
+def mean_zero_one_error(y_true, y_pred, *, sample_weight=None):
+    """Fraction of misclassified samples (error rate).
+
+    Equivalent to ``1 - accuracy``; the complementary measure of the
+    Correct Classification Rate.
+
+    Parameters
+    ----------
+    y_true : array-like of shape (n_samples,)
+        Ground truth labels.
+
+    y_pred : array-like of shape (n_samples,)
+        Predicted labels.
+
+    sample_weight : array-like of shape (n_samples,), default=None
+        Sample weights forwarded to the confusion matrix.
+
+    Returns
+    -------
+    score : float
+        Mean zero-one error.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from skordinal.metrics import mean_zero_one_error
+    >>> y_true = np.array([0, 0, 1, 2, 3, 0, 0])
+    >>> y_pred = np.array([0, 1, 1, 2, 3, 0, 1])
+    >>> mean_zero_one_error(y_true, y_pred)
+    0.2857142857142857
+    """
+    y_true, y_pred = _check_metric_inputs(y_true, y_pred)
+    sample_weight = _check_metric_weight(y_true, sample_weight)
+    cm = confusion_matrix(y_true, y_pred, sample_weight=sample_weight)
+    return float(1 - np.diagonal(cm).sum() / cm.sum())
+
+
+@validate_params(
+    {
+        "y_true": ["array-like"],
+        "y_pred": ["array-like"],
+        "labels": ["array-like", None],
+        "sample_weight": ["array-like", None],
+    },
+    prefer_skip_nested_validation=True,
+)
+def accuracy_off1_score(y_true, y_pred, *, labels=None, sample_weight=None):
+    """1-off accuracy: predictions in adjacent classes count as correct.
+
+    A prediction is counted as correct when it lies within one class
+    of the ground truth, on either side of the ordinal scale.
+
+    Parameters
+    ----------
+    y_true : array-like of shape (n_samples,)
+        Ground truth labels.
+
+    y_pred : array-like of shape (n_samples,)
+        Predicted labels.
+
+    labels : array-like of shape (n_classes,), default=None
+        Classes in ascending ordinal order, covering every value in
+        ``y_true`` and ``y_pred``. If ``None``, inferred from the data,
+        which must then be numeric.
+
+    sample_weight : array-like of shape (n_samples,), default=None
+        Sample weights forwarded to the confusion matrix.
+
+    Returns
+    -------
+    score : float
+        1-off accuracy in the range [0, 1].
+
+    Notes
+    -----
+    Both adjacent diagonals are counted: a prediction one class above
+    or one class below the truth contributes to the score. Every sample
+    reaches the denominator, however far off its prediction is.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from skordinal.metrics import accuracy_off1_score
+    >>> y_true = np.array([0, 0, 1, 2, 3, 0, 0])
+    >>> y_pred = np.array([0, 1, 1, 2, 0, 0, 1])
+    >>> accuracy_off1_score(y_true, y_pred)
+    0.8571428571428571
+    """
+    y_true, y_pred = _check_metric_inputs(y_true, y_pred)
+    sample_weight = _check_metric_weight(y_true, sample_weight)
+    labels = _resolve_ordinal_labels(y_true, y_pred, labels)
+    conf_mat = confusion_matrix(
+        y_true, y_pred, labels=labels, sample_weight=sample_weight
+    )
+    n = conf_mat.shape[0]
+    mask = np.eye(n, n) + np.eye(n, n, k=1) + np.eye(n, n, k=-1)
+    correct = mask * conf_mat
+
+    return float(np.sum(correct) / np.sum(conf_mat))
+
+
+@validate_params(
+    {
+        "y_true": ["array-like"],
+        "y_pred": ["array-like"],
         "sample_weight": ["array-like", None],
     },
     prefer_skip_nested_validation=True,
@@ -409,6 +576,52 @@ def gmsec_score(y_true, y_pred, *, labels=None, sample_weight=None):
     {
         "y_true": ["array-like"],
         "y_pred": ["array-like"],
+        "sample_weight": ["array-like", None],
+    },
+    prefer_skip_nested_validation=True,
+)
+def minimum_sensitivity_score(y_true, y_pred, *, sample_weight=None):
+    """Lowest per-class sensitivity.
+
+    Returns the minimum recall across all classes present in
+    ``y_true``. The metric flags the class on which the classifier
+    performs worst regardless of class prevalence.
+
+    Parameters
+    ----------
+    y_true : array-like of shape (n_samples,)
+        Ground truth labels.
+
+    y_pred : array-like of shape (n_samples,)
+        Predicted labels.
+
+    sample_weight : array-like of shape (n_samples,), default=None
+        Sample weights.
+
+    Returns
+    -------
+    score : float
+        Minimum per-class sensitivity.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from skordinal.metrics import minimum_sensitivity_score
+    >>> y_true = np.array([0, 0, 1, 2, 3, 0, 0])
+    >>> y_pred = np.array([0, 1, 1, 2, 3, 0, 1])
+    >>> minimum_sensitivity_score(y_true, y_pred)
+    0.5
+    """
+    y_true, y_pred = _check_metric_inputs(y_true, y_pred)
+    sample_weight = _check_metric_weight(y_true, sample_weight)
+    sensitivities = _recall_per_class(y_true, y_pred, sample_weight=sample_weight)
+    return float(np.min(sensitivities))
+
+
+@validate_params(
+    {
+        "y_true": ["array-like"],
+        "y_pred": ["array-like"],
         "labels": ["array-like", None],
         "sample_weight": ["array-like", None],
     },
@@ -461,155 +674,6 @@ def mean_extreme_sensitivity_score(y_true, y_pred, *, labels=None, sample_weight
 
 
 @validate_params(
-    {
-        "y_true": ["array-like"],
-        "y_pred": ["array-like"],
-        "labels": ["array-like", None],
-        "sample_weight": ["array-like", None],
-    },
-    prefer_skip_nested_validation=True,
-)
-def maximum_mean_absolute_error(y_true, y_pred, *, labels=None, sample_weight=None):
-    """Compute the maximum per-class mean absolute error.
-
-    Returns the largest per-class MAE, measured over class ranks, across
-    classes with at least one ground-truth sample. Useful for monitoring
-    the worst-performing class under imbalance.
-
-    Parameters
-    ----------
-    y_true : array-like of shape (n_samples,)
-        Ground truth labels.
-
-    y_pred : array-like of shape (n_samples,)
-        Predicted labels.
-
-    labels : array-like of shape (n_classes,), default=None
-        Classes in ascending ordinal order, covering every value in
-        ``y_true`` and ``y_pred``. If ``None``, inferred from the data,
-        which must then be numeric.
-
-    sample_weight : array-like of shape (n_samples,), default=None
-        Sample weights forwarded to the confusion matrix.
-
-    Returns
-    -------
-    score : float
-        Maximum per-class mean absolute error.
-
-    Notes
-    -----
-    Classes with no ground-truth samples are excluded from the maximum.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from skordinal.metrics import maximum_mean_absolute_error
-    >>> y_true = np.array([0, 0, 1, 2, 3, 0, 0])
-    >>> y_pred = np.array([0, 1, 1, 2, 3, 0, 1])
-    >>> maximum_mean_absolute_error(y_true, y_pred)
-    0.5
-    """
-    y_true, y_pred = _check_metric_inputs(y_true, y_pred)
-    sample_weight = _check_metric_weight(y_true, sample_weight)
-    labels = _resolve_ordinal_labels(y_true, y_pred, labels)
-    return float(
-        _per_class_mae(y_true, y_pred, labels=labels, sample_weight=sample_weight).max()
-    )
-
-
-@validate_params(
-    {
-        "y_true": ["array-like"],
-        "y_pred": ["array-like"],
-        "sample_weight": ["array-like", None],
-    },
-    prefer_skip_nested_validation=True,
-)
-def minimum_sensitivity_score(y_true, y_pred, *, sample_weight=None):
-    """Lowest per-class sensitivity.
-
-    Returns the minimum recall across all classes present in
-    ``y_true``. The metric flags the class on which the classifier
-    performs worst regardless of class prevalence.
-
-    Parameters
-    ----------
-    y_true : array-like of shape (n_samples,)
-        Ground truth labels.
-
-    y_pred : array-like of shape (n_samples,)
-        Predicted labels.
-
-    sample_weight : array-like of shape (n_samples,), default=None
-        Sample weights.
-
-    Returns
-    -------
-    score : float
-        Minimum per-class sensitivity.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from skordinal.metrics import minimum_sensitivity_score
-    >>> y_true = np.array([0, 0, 1, 2, 3, 0, 0])
-    >>> y_pred = np.array([0, 1, 1, 2, 3, 0, 1])
-    >>> minimum_sensitivity_score(y_true, y_pred)
-    0.5
-    """
-    y_true, y_pred = _check_metric_inputs(y_true, y_pred)
-    sample_weight = _check_metric_weight(y_true, sample_weight)
-    sensitivities = _recall_per_class(y_true, y_pred, sample_weight=sample_weight)
-    return float(np.min(sensitivities))
-
-
-@validate_params(
-    {
-        "y_true": ["array-like"],
-        "y_pred": ["array-like"],
-        "sample_weight": ["array-like", None],
-    },
-    prefer_skip_nested_validation=True,
-)
-def mean_zero_one_error(y_true, y_pred, *, sample_weight=None):
-    """Fraction of misclassified samples (error rate).
-
-    Equivalent to ``1 - accuracy``; the complementary measure of the
-    Correct Classification Rate.
-
-    Parameters
-    ----------
-    y_true : array-like of shape (n_samples,)
-        Ground truth labels.
-
-    y_pred : array-like of shape (n_samples,)
-        Predicted labels.
-
-    sample_weight : array-like of shape (n_samples,), default=None
-        Sample weights forwarded to the confusion matrix.
-
-    Returns
-    -------
-    score : float
-        Mean zero-one error.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from skordinal.metrics import mean_zero_one_error
-    >>> y_true = np.array([0, 0, 1, 2, 3, 0, 0])
-    >>> y_pred = np.array([0, 1, 1, 2, 3, 0, 1])
-    >>> mean_zero_one_error(y_true, y_pred)
-    0.2857142857142857
-    """
-    y_true, y_pred = _check_metric_inputs(y_true, y_pred)
-    sample_weight = _check_metric_weight(y_true, sample_weight)
-    cm = confusion_matrix(y_true, y_pred, sample_weight=sample_weight)
-    return float(1 - np.diagonal(cm).sum() / cm.sum())
-
-
-@validate_params(
     {"y_true": ["array-like"], "y_pred": ["array-like"]},
     prefer_skip_nested_validation=True,
 )
@@ -658,6 +722,59 @@ def kendalls_tau(y_true, y_pred):
     if np.unique(y_true).size < 2 or np.unique(y_pred).size < 2:
         return 0.0
     corr, _ = scipy.stats.kendalltau(y_true, y_pred)
+    return float(corr)
+
+
+@validate_params(
+    {"y_true": ["array-like"], "y_pred": ["array-like"]},
+    prefer_skip_nested_validation=True,
+)
+def spearmans_rho(y_true, y_pred):
+    """Spearman's rank correlation coefficient between two ordinal vectors.
+
+    A non-parametric measure of monotonic association between the ranks of
+    ``y_true`` and ``y_pred``, with average ranks assigned to ties. Computed
+    via :func:`scipy.stats.spearmanr`. Returns ``0.0`` when one of the inputs
+    is constant.
+
+    Parameters
+    ----------
+    y_true : array-like of shape (n_samples,)
+        Ground truth labels.
+
+    y_pred : array-like of shape (n_samples,)
+        Predicted labels.
+
+    Returns
+    -------
+    score : float
+        Spearman's rho in the range [-1, 1].
+
+    Notes
+    -----
+    Does not accept ``sample_weight``: weighted Spearman is not
+    implemented in scipy and the rank correlation has no canonical
+    weighted definition. Non-numeric labels are rejected: scipy would
+    coerce them and report a spurious ``0.0``.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from skordinal.metrics import spearmans_rho
+    >>> y_true = np.array([0, 0, 1, 2, 3, 0, 0])
+    >>> y_pred = np.array([0, 1, 1, 2, 3, 0, 1])
+    >>> spearmans_rho(y_true, y_pred)
+    0.8464861424907173
+    """
+    y_true, y_pred = _check_metric_inputs(y_true, y_pred)
+    if not (_numeric_label_order(y_true) and _numeric_label_order(y_pred)):
+        raise ValueError(
+            "spearmans_rho requires numeric labels; encode ordinal categories "
+            "as integers reflecting their order."
+        )
+    if np.unique(y_true).size < 2 or np.unique(y_pred).size < 2:
+        return 0.0
+    corr, _ = scipy.stats.spearmanr(y_true, y_pred)
     return float(corr)
 
 
@@ -725,59 +842,6 @@ def weighted_kappa_score(y_true, y_pred, *, labels=None, sample_weight=None):
     po = (x * f).sum()
     pe = (Ex * f).sum()
     return float((po - pe) / (1 - pe))
-
-
-@validate_params(
-    {"y_true": ["array-like"], "y_pred": ["array-like"]},
-    prefer_skip_nested_validation=True,
-)
-def spearmans_rho(y_true, y_pred):
-    """Spearman's rank correlation coefficient between two ordinal vectors.
-
-    A non-parametric measure of monotonic association between the ranks of
-    ``y_true`` and ``y_pred``, with average ranks assigned to ties. Computed
-    via :func:`scipy.stats.spearmanr`. Returns ``0.0`` when one of the inputs
-    is constant.
-
-    Parameters
-    ----------
-    y_true : array-like of shape (n_samples,)
-        Ground truth labels.
-
-    y_pred : array-like of shape (n_samples,)
-        Predicted labels.
-
-    Returns
-    -------
-    score : float
-        Spearman's rho in the range [-1, 1].
-
-    Notes
-    -----
-    Does not accept ``sample_weight``: weighted Spearman is not
-    implemented in scipy and the rank correlation has no canonical
-    weighted definition. Non-numeric labels are rejected: scipy would
-    coerce them and report a spurious ``0.0``.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from skordinal.metrics import spearmans_rho
-    >>> y_true = np.array([0, 0, 1, 2, 3, 0, 0])
-    >>> y_pred = np.array([0, 1, 1, 2, 3, 0, 1])
-    >>> spearmans_rho(y_true, y_pred)
-    0.8464861424907173
-    """
-    y_true, y_pred = _check_metric_inputs(y_true, y_pred)
-    if not (_numeric_label_order(y_true) and _numeric_label_order(y_pred)):
-        raise ValueError(
-            "spearmans_rho requires numeric labels; encode ordinal categories "
-            "as integers reflecting their order."
-        )
-    if np.unique(y_true).size < 2 or np.unique(y_pred).size < 2:
-        return 0.0
-    corr, _ = scipy.stats.spearmanr(y_true, y_pred)
-    return float(corr)
 
 
 @validate_params(
@@ -861,70 +925,6 @@ def ranked_probability_score_loss(y_true, y_proba, *, labels=None, sample_weight
 
     per_sample = np.power(y_proba.cumsum(axis=1) - y_oh.cumsum(axis=1), 2).sum(axis=1)
     return float(np.average(per_sample, weights=sample_weight))
-
-
-@validate_params(
-    {
-        "y_true": ["array-like"],
-        "y_pred": ["array-like"],
-        "labels": ["array-like", None],
-        "sample_weight": ["array-like", None],
-    },
-    prefer_skip_nested_validation=True,
-)
-def accuracy_off1_score(y_true, y_pred, *, labels=None, sample_weight=None):
-    """1-off accuracy: predictions in adjacent classes count as correct.
-
-    A prediction is counted as correct when it lies within one class
-    of the ground truth, on either side of the ordinal scale.
-
-    Parameters
-    ----------
-    y_true : array-like of shape (n_samples,)
-        Ground truth labels.
-
-    y_pred : array-like of shape (n_samples,)
-        Predicted labels.
-
-    labels : array-like of shape (n_classes,), default=None
-        Classes in ascending ordinal order, covering every value in
-        ``y_true`` and ``y_pred``. If ``None``, inferred from the data,
-        which must then be numeric.
-
-    sample_weight : array-like of shape (n_samples,), default=None
-        Sample weights forwarded to the confusion matrix.
-
-    Returns
-    -------
-    score : float
-        1-off accuracy in the range [0, 1].
-
-    Notes
-    -----
-    Both adjacent diagonals are counted: a prediction one class above
-    or one class below the truth contributes to the score. Every sample
-    reaches the denominator, however far off its prediction is.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from skordinal.metrics import accuracy_off1_score
-    >>> y_true = np.array([0, 0, 1, 2, 3, 0, 0])
-    >>> y_pred = np.array([0, 1, 1, 2, 0, 0, 1])
-    >>> accuracy_off1_score(y_true, y_pred)
-    0.8571428571428571
-    """
-    y_true, y_pred = _check_metric_inputs(y_true, y_pred)
-    sample_weight = _check_metric_weight(y_true, sample_weight)
-    labels = _resolve_ordinal_labels(y_true, y_pred, labels)
-    conf_mat = confusion_matrix(
-        y_true, y_pred, labels=labels, sample_weight=sample_weight
-    )
-    n = conf_mat.shape[0]
-    mask = np.eye(n, n) + np.eye(n, n, k=1) + np.eye(n, n, k=-1)
-    correct = mask * conf_mat
-
-    return float(np.sum(correct) / np.sum(conf_mat))
 
 
 _LABEL_METRICS = {
