@@ -1,227 +1,20 @@
 """Metrics for ordinal classification."""
 
-import numbers
+import warnings
 
 import numpy as np
 import scipy.stats
-from sklearn.metrics import (
-    accuracy_score,
-    confusion_matrix,
-    mean_absolute_error,
-    precision_recall_fscore_support,
-)
-from sklearn.utils import check_array, check_consistent_length
+from sklearn.metrics import accuracy_score, mean_absolute_error
 from sklearn.utils._param_validation import validate_params
-from sklearn.utils.validation import _check_sample_weight
 
-
-def _check_labels(arr, name):
-    """Validate a label array and collapse a 2-D one to 1-D hard labels.
-
-    ``dtype=None`` keeps string label sets usable. Validation runs before
-    the ``argmax``, which would otherwise mask a NaN behind its own index
-    and quietly turn a 3-D input into a 2-D one.
-    """
-    arr = check_array(arr, ensure_2d=False, dtype=None, input_name=name)
-    if arr.ndim > 1:
-        return arr.argmax(axis=-1) if arr.shape[1] > 1 else arr.ravel()
-    return arr
-
-
-def _check_metric_weight(y_true, sample_weight):
-    """Validate, reshape, and cast a metric's sample weights to float64.
-
-    Every check is scikit-learn's own, so the messages match any other
-    estimator; the all-zero rejection backports, with its exact message,
-    the one ``_check_sample_weight`` itself performs from scikit-learn
-    1.9. A ``(n, 1)`` weight is raveled first, which scikit-learn refuses.
-    """
-    if sample_weight is None:
-        return None
-    weights = np.asarray(sample_weight)
-    if weights.ndim == 2 and weights.shape[1] == 1:
-        weights = weights.ravel()
-    weights = _check_sample_weight(
-        weights, y_true, dtype=np.float64, ensure_non_negative=True
-    )
-    # Before scikit-learn 1.9 an all-zero vector was accepted, letting 0/0 be nan
-    if not weights.any():
-        raise ValueError("Sample weights must contain at least one non-zero number.")
-    return weights
-
-
-def _check_metric_inputs(y_true, y_pred):
-    """Coerce a metric's targets to validated 1-D label arrays.
-
-    Either input may be 1-D labels or 2-D: a one-hot matrix is collapsed
-    via ``argmax`` along the last axis, a single column is raveled to its
-    original values. Raises ``ValueError`` if either is empty, more than
-    2-D, complex, holds a non-finite value, or if the two differ in length.
-    """
-    y_true_arr = _check_labels(y_true, "y_true")
-    y_pred_arr = _check_labels(y_pred, "y_pred")
-    check_consistent_length(y_true_arr, y_pred_arr)
-    return y_true_arr, y_pred_arr
-
-
-def _numeric_label_order(labels):
-    """Return True when sorting ``labels`` yields their ordinal order.
-
-    Numeric dtypes qualify; an object array only when every element is a
-    number, so digit strings cannot smuggle in a lexicographic order.
-    """
-    if labels.dtype.kind in "biuf":
-        return True
-    if labels.dtype.kind != "O":
-        return False
-    return all(isinstance(value, numbers.Number) for value in labels)
-
-
-def _check_labels_cover(values, labels, name):
-    """Raise ValueError if ``values`` holds anything outside ``labels``."""
-    missing = np.setdiff1d(values, labels)
-    if missing.size:
-        raise ValueError(
-            f"{name} contains values {missing.tolist()} not belonging to the "
-            f"passed labels {labels.tolist()}."
-        )
-
-
-def _resolve_ordinal_labels(y_true, y_pred, labels):
-    """Resolve the ordinal label set of one metric call.
-
-    An explicit ``labels`` is authoritative in the order given and must
-    cover ``y_true`` and ``y_pred``, so no sample can silently leave a
-    denominator. Without it the set comes from the data, whose sort order
-    is the ordinal order only when numeric.
-    """
-    if labels is not None:
-        labels = check_array(labels, ensure_2d=False, dtype=None, input_name="labels")
-        if labels.ndim != 1:
-            raise ValueError(f"labels must be a 1-D array; got shape {labels.shape}.")
-        _check_labels_cover(y_true, labels, "y_true")
-        _check_labels_cover(y_pred, labels, "y_pred")
-        return labels
-
-    labels = np.union1d(y_true, y_pred)
-    if not _numeric_label_order(labels):
-        raise ValueError(
-            "the ordinal order of non-numeric labels cannot be inferred; "
-            "pass labels=[...] listing the classes in ascending ordinal order."
-        )
-    return labels
-
-
-def _check_proba_inputs(y_true, y_proba, *, labels=None):
-    """Coerce and validate the inputs of a probabilistic ordinal metric.
-
-    Returns ``y_true`` as ``intp`` column indices into ``y_proba`` --
-    taken as given when ``labels`` is ``None`` or ``y_true`` was one-hot,
-    mapped through ``labels`` otherwise -- and ``y_proba`` as a validated
-    float64 matrix whose rows sum to 1, expanding a single column to
-    ``[1 - p, p]`` unless ``labels`` pins a one-class distribution.
-    """
-    y_true_arr = _check_labels(y_true, "y_true")
-    # A one-hot y_true is argmax-collapsed to column indices, never re-mapped
-    shape = np.shape(y_true)
-    y_true_is_index = labels is None or (len(shape) == 2 and shape[1] > 1)
-
-    y_proba_arr = check_array(
-        y_proba, ensure_2d=False, dtype="float64", input_name="y_proba"
-    )
-    if y_proba_arr.ndim == 1:
-        y_proba_arr = y_proba_arr.reshape(-1, 1)
-    check_consistent_length(y_true_arr, y_proba_arr)
-
-    lo, hi = y_proba_arr.min(), y_proba_arr.max()
-    if lo < 0.0 or hi > 1.0:
-        raise ValueError(
-            f"y_proba entries must lie in [0, 1]; got range [{lo:.6g}, {hi:.6g}]"
-        )
-
-    if labels is not None:
-        labels = check_array(labels, ensure_2d=False, dtype=None, input_name="labels")
-        if labels.ndim != 1:
-            raise ValueError(f"labels must be a 1-D array; got shape {labels.shape}.")
-        # Columns follow classes_, so a lexicographic string order would be
-        # scored as the ordinal scale
-        if not _numeric_label_order(labels):
-            raise ValueError(
-                "ranked_probability_score requires numeric labels; encode "
-                "ordinal categories as integers reflecting their order."
-            )
-        if labels.size > 1 and not np.all(labels[1:] > labels[:-1]):
-            raise ValueError(
-                "labels must be sorted in strictly ascending order, to match "
-                f"the columns of y_proba; got {labels.tolist()}."
-            )
-
-    # A lone column is a binary positive-class probability, unless labels
-    # pins the width to one genuine class
-    expansion = ""
-    if y_proba_arr.shape[1] == 1 and (labels is None or labels.size != 1):
-        y_proba_arr = np.hstack([1.0 - y_proba_arr, y_proba_arr])
-        expansion = " (a 1-D y_proba was expanded to two columns)"
-    n_classes = y_proba_arr.shape[1]
-
-    if labels is not None and labels.size != n_classes:
-        raise ValueError(
-            "the number of classes in labels differs from the number of y_proba "
-            f"columns: got {labels.size} labels for {n_classes} columns{expansion}."
-        )
-
-    if y_true_is_index:
-        y_true_idx = y_true_arr.astype(np.intp)
-        # The intp cast truncates, so a non-integral value would land on a
-        # different, valid class; a digit string keeps its parsed value
-        if y_true_arr.dtype.kind in "fO" and not np.array_equal(y_true_idx, y_true_arr):
-            raise ValueError(
-                "y_true must be integer-valued (0-based class indices); got "
-                "non-integer values."
-            )
-        outside = np.unique(y_true_idx[(y_true_idx < 0) | (y_true_idx >= n_classes)])
-        if outside.size:
-            raise ValueError(
-                f"y_true contains values {outside.tolist()} not belonging to "
-                f"the {n_classes} columns of y_proba; pass labels to map raw "
-                "class labels."
-            )
-        y_true_arr = y_true_idx
-    else:
-        _check_labels_cover(y_true_arr, labels, "y_true")
-        y_true_arr = np.searchsorted(labels, y_true_arr)
-
-    row_sums = y_proba_arr.sum(axis=1)
-    if not np.allclose(row_sums, 1.0, atol=1e-6, rtol=0):
-        raise ValueError(
-            "y_proba rows must sum to 1 (atol=1e-6, rtol=0); got row-sum "
-            f"range [{row_sums.min():.6g}, {row_sums.max():.6g}]"
-        )
-    return y_true_arr, y_proba_arr
-
-
-def _recall_per_class(y_true, y_pred, *, labels=None, sample_weight=None):
-    """Return per-class recall, dropping zero-support classes."""
-    _, recall, _, support = precision_recall_fscore_support(
-        y_true,
-        y_pred,
-        labels=labels,
-        average=None,
-        sample_weight=sample_weight,
-        zero_division=0,
-    )
-    return np.asarray(recall[support > 0], dtype=np.float64)
-
-
-def _per_class_mae(y_true, y_pred, *, labels, sample_weight=None):
-    """Return per-class rank MAE over ``labels``, dropping zero-support classes."""
-    cm = confusion_matrix(y_true, y_pred, labels=labels, sample_weight=sample_weight)
-    n_class = cm.shape[0]
-    costs = np.abs(np.arange(n_class)[:, None] - np.arange(n_class)[None, :])
-    errors = costs * cm
-    support = cm.sum(axis=1).astype(np.float64)
-    non_zero = support > 0
-    return errors[non_zero].sum(axis=1) / support[non_zero]
+from ._base import (
+    _check_numeric_targets,
+    _check_ordinal_labels,
+    _check_targets,
+    _confusion_matrix,
+    _unique_labels,
+    _validate_multiclass_probabilistic_prediction,
+)
 
 
 @validate_params(
@@ -234,38 +27,40 @@ def _per_class_mae(y_true, y_pred, *, labels, sample_weight=None):
     prefer_skip_nested_validation=True,
 )
 def average_mean_absolute_error(y_true, y_pred, *, labels=None, sample_weight=None):
-    """Compute the average per-class mean absolute error.
+    """Compute the average mean absolute error (AMAE).
 
-    For each class with at least one ground-truth sample, the mean
-    absolute error is computed over class *ranks*: neighbouring classes
-    are one unit apart however their labels are numbered. The per-class
-    errors are then averaged with equal weight, which makes the metric
-    robust to class imbalance.
+    The mean absolute error between the ranks of the true and the predicted
+    classes is computed for each class of ``y_true``, and these errors are
+    averaged with equal weight, so that the frequent classes do not dominate
+    the score. The best value is 0.
 
     Parameters
     ----------
     y_true : array-like of shape (n_samples,)
-        Ground truth labels.
+        Ground truth (correct) target values.
 
     y_pred : array-like of shape (n_samples,)
-        Predicted labels.
+        Estimated targets as returned by a classifier.
 
     labels : array-like of shape (n_classes,), default=None
-        Classes in ascending ordinal order, covering every value in
-        ``y_true`` and ``y_pred``. If ``None``, inferred from the data,
-        which must then be numeric.
+        List of labels in ascending ordinal order, whose positions are the
+        ranks of the classes. It must contain every label of ``y_true`` and
+        ``y_pred``. If ``None`` is given, those that appear at least once in
+        ``y_true`` or ``y_pred`` are used in sorted order, which requires
+        numeric labels, since the ordinal order of strings cannot be inferred.
 
     sample_weight : array-like of shape (n_samples,), default=None
-        Sample weights forwarded to the confusion matrix.
+        Sample weights, which must be non-negative.
 
     Returns
     -------
-    score : float
-        Average per-class mean absolute error.
+    loss : float
+        Average mean absolute error.
 
     Notes
     -----
-    Classes with no ground-truth samples are excluded from the average.
+    A class of ``y_pred`` absent from ``y_true`` is left out with a warning,
+    since its error is undefined.
 
     Examples
     --------
@@ -276,14 +71,19 @@ def average_mean_absolute_error(y_true, y_pred, *, labels=None, sample_weight=No
     >>> average_mean_absolute_error(y_true, y_pred)
     0.125
     """
-    y_true, y_pred = _check_metric_inputs(y_true, y_pred)
-    sample_weight = _check_metric_weight(y_true, sample_weight)
-    labels = _resolve_ordinal_labels(y_true, y_pred, labels)
-    return float(
-        _per_class_mae(
-            y_true, y_pred, labels=labels, sample_weight=sample_weight
-        ).mean()
-    )
+    y_true, y_pred, sample_weight = _check_targets(y_true, y_pred, sample_weight)
+    labels = _check_ordinal_labels(y_true, y_pred, labels)
+    cm = _confusion_matrix(y_true, y_pred, labels=labels, sample_weight=sample_weight)
+
+    # Skip the classes absent from y_true, whose error is undefined
+    support = cm.sum(axis=1)
+    if cm.sum(axis=0)[support == 0].any():
+        warnings.warn("y_pred contains classes not in y_true")
+
+    # Average the rank error of each remaining class
+    ranks = np.arange(len(labels))
+    errors = (cm * np.abs(ranks[:, None] - ranks)).sum(axis=1)
+    return float(np.mean(errors[support > 0] / support[support > 0]))
 
 
 @validate_params(
@@ -296,36 +96,39 @@ def average_mean_absolute_error(y_true, y_pred, *, labels=None, sample_weight=No
     prefer_skip_nested_validation=True,
 )
 def maximum_mean_absolute_error(y_true, y_pred, *, labels=None, sample_weight=None):
-    """Compute the maximum per-class mean absolute error.
+    """Compute the maximum mean absolute error (MMAE).
 
-    Returns the largest per-class MAE, measured over class ranks, across
-    classes with at least one ground-truth sample. Useful for monitoring
-    the worst-performing class under imbalance.
+    The mean absolute error between the ranks of the true and the predicted
+    classes is computed for each class of ``y_true``, and the largest one is
+    returned, that of the worst predicted class. The best value is 0.
 
     Parameters
     ----------
     y_true : array-like of shape (n_samples,)
-        Ground truth labels.
+        Ground truth (correct) target values.
 
     y_pred : array-like of shape (n_samples,)
-        Predicted labels.
+        Estimated targets as returned by a classifier.
 
     labels : array-like of shape (n_classes,), default=None
-        Classes in ascending ordinal order, covering every value in
-        ``y_true`` and ``y_pred``. If ``None``, inferred from the data,
-        which must then be numeric.
+        List of labels in ascending ordinal order, whose positions are the
+        ranks of the classes. It must contain every label of ``y_true`` and
+        ``y_pred``. If ``None`` is given, those that appear at least once in
+        ``y_true`` or ``y_pred`` are used in sorted order, which requires
+        numeric labels, since the ordinal order of strings cannot be inferred.
 
     sample_weight : array-like of shape (n_samples,), default=None
-        Sample weights forwarded to the confusion matrix.
+        Sample weights, which must be non-negative.
 
     Returns
     -------
-    score : float
-        Maximum per-class mean absolute error.
+    loss : float
+        Maximum mean absolute error.
 
     Notes
     -----
-    Classes with no ground-truth samples are excluded from the maximum.
+    A class of ``y_pred`` absent from ``y_true`` is left out with a warning,
+    since its error is undefined.
 
     Examples
     --------
@@ -336,12 +139,19 @@ def maximum_mean_absolute_error(y_true, y_pred, *, labels=None, sample_weight=No
     >>> maximum_mean_absolute_error(y_true, y_pred)
     0.5
     """
-    y_true, y_pred = _check_metric_inputs(y_true, y_pred)
-    sample_weight = _check_metric_weight(y_true, sample_weight)
-    labels = _resolve_ordinal_labels(y_true, y_pred, labels)
-    return float(
-        _per_class_mae(y_true, y_pred, labels=labels, sample_weight=sample_weight).max()
-    )
+    y_true, y_pred, sample_weight = _check_targets(y_true, y_pred, sample_weight)
+    labels = _check_ordinal_labels(y_true, y_pred, labels)
+    cm = _confusion_matrix(y_true, y_pred, labels=labels, sample_weight=sample_weight)
+
+    # Skip the classes absent from y_true, whose error is undefined
+    support = cm.sum(axis=1)
+    if cm.sum(axis=0)[support == 0].any():
+        warnings.warn("y_pred contains classes not in y_true")
+
+    # Take the largest rank error of the remaining classes
+    ranks = np.arange(len(labels))
+    errors = (cm * np.abs(ranks[:, None] - ranks)).sum(axis=1)
+    return float(np.max(errors[support > 0] / support[support > 0]))
 
 
 @validate_params(
@@ -353,26 +163,27 @@ def maximum_mean_absolute_error(y_true, y_pred, *, labels=None, sample_weight=No
     prefer_skip_nested_validation=True,
 )
 def mean_zero_one_error(y_true, y_pred, *, sample_weight=None):
-    """Fraction of misclassified samples (error rate).
+    """Compute the mean zero-one error (MZE).
 
-    Equivalent to ``1 - accuracy``; the complementary measure of the
-    Correct Classification Rate.
+    The fraction of misclassifications, ``1 - accuracy``, as returned by
+    :func:`sklearn.metrics.zero_one_loss`. The best value is 0 and the worst
+    value is 1.
 
     Parameters
     ----------
     y_true : array-like of shape (n_samples,)
-        Ground truth labels.
+        Ground truth (correct) target values.
 
     y_pred : array-like of shape (n_samples,)
-        Predicted labels.
+        Estimated targets as returned by a classifier.
 
     sample_weight : array-like of shape (n_samples,), default=None
-        Sample weights forwarded to the confusion matrix.
+        Sample weights, which must be non-negative.
 
     Returns
     -------
-    score : float
-        Mean zero-one error.
+    loss : float
+        Fraction of misclassifications.
 
     Examples
     --------
@@ -383,9 +194,9 @@ def mean_zero_one_error(y_true, y_pred, *, sample_weight=None):
     >>> mean_zero_one_error(y_true, y_pred)
     0.2857142857142857
     """
-    y_true, y_pred = _check_metric_inputs(y_true, y_pred)
-    sample_weight = _check_metric_weight(y_true, sample_weight)
-    cm = confusion_matrix(y_true, y_pred, sample_weight=sample_weight)
+    y_true, y_pred, sample_weight = _check_targets(y_true, y_pred, sample_weight)
+    labels = _unique_labels(y_true, y_pred)
+    cm = _confusion_matrix(y_true, y_pred, labels=labels, sample_weight=sample_weight)
     return float(1 - np.diagonal(cm).sum() / cm.sum())
 
 
@@ -399,37 +210,33 @@ def mean_zero_one_error(y_true, y_pred, *, sample_weight=None):
     prefer_skip_nested_validation=True,
 )
 def accuracy_off1_score(y_true, y_pred, *, labels=None, sample_weight=None):
-    """1-off accuracy: predictions in adjacent classes count as correct.
+    """Compute the 1-off accuracy.
 
-    A prediction is counted as correct when it lies within one class
-    of the ground truth, on either side of the ordinal scale.
+    The fraction of samples whose predicted class is at most one rank away
+    from the true one. The best value is 1 and the worst value is 0.
 
     Parameters
     ----------
     y_true : array-like of shape (n_samples,)
-        Ground truth labels.
+        Ground truth (correct) target values.
 
     y_pred : array-like of shape (n_samples,)
-        Predicted labels.
+        Estimated targets as returned by a classifier.
 
     labels : array-like of shape (n_classes,), default=None
-        Classes in ascending ordinal order, covering every value in
-        ``y_true`` and ``y_pred``. If ``None``, inferred from the data,
-        which must then be numeric.
+        List of labels in ascending ordinal order, whose positions are the
+        ranks of the classes. It must contain every label of ``y_true`` and
+        ``y_pred``. If ``None`` is given, those that appear at least once in
+        ``y_true`` or ``y_pred`` are used in sorted order, which requires
+        numeric labels, since the ordinal order of strings cannot be inferred.
 
     sample_weight : array-like of shape (n_samples,), default=None
-        Sample weights forwarded to the confusion matrix.
+        Sample weights, which must be non-negative.
 
     Returns
     -------
     score : float
-        1-off accuracy in the range [0, 1].
-
-    Notes
-    -----
-    Both adjacent diagonals are counted: a prediction one class above
-    or one class below the truth contributes to the score. Every sample
-    reaches the denominator, however far off its prediction is.
+        1-off accuracy.
 
     Examples
     --------
@@ -440,17 +247,14 @@ def accuracy_off1_score(y_true, y_pred, *, labels=None, sample_weight=None):
     >>> accuracy_off1_score(y_true, y_pred)
     0.8571428571428571
     """
-    y_true, y_pred = _check_metric_inputs(y_true, y_pred)
-    sample_weight = _check_metric_weight(y_true, sample_weight)
-    labels = _resolve_ordinal_labels(y_true, y_pred, labels)
-    conf_mat = confusion_matrix(
-        y_true, y_pred, labels=labels, sample_weight=sample_weight
-    )
-    n = conf_mat.shape[0]
-    mask = np.eye(n, n) + np.eye(n, n, k=1) + np.eye(n, n, k=-1)
-    correct = mask * conf_mat
+    y_true, y_pred, sample_weight = _check_targets(y_true, y_pred, sample_weight)
+    labels = _check_ordinal_labels(y_true, y_pred, labels)
+    cm = _confusion_matrix(y_true, y_pred, labels=labels, sample_weight=sample_weight)
 
-    return float(np.sum(correct) / np.sum(conf_mat))
+    # Count the predictions at most one rank away
+    ranks = np.arange(len(labels))
+    near = np.abs(ranks[:, None] - ranks) <= 1
+    return float(np.sum(near * cm) / np.sum(cm))
 
 
 @validate_params(
@@ -462,33 +266,34 @@ def accuracy_off1_score(y_true, y_pred, *, labels=None, sample_weight=None):
     prefer_skip_nested_validation=True,
 )
 def geometric_mean_score(y_true, y_pred, *, sample_weight=None):
-    """Compute the geometric mean of per-class sensitivities.
+    """Compute the geometric mean of the per-class sensitivities.
 
-    Sensitivity (recall) is computed for every class present in
-    ``y_true`` and the result is the geometric mean across those classes.
-    The metric penalises poor performance on minority classes more
-    strongly than a simple average.
+    The geometric mean (G-mean) is the root of the product of the
+    sensitivities, or recalls, of the classes of ``y_true``, so it is 0 when a
+    class is never predicted correctly. The best value is 1 and the worst
+    value is 0.
 
     Parameters
     ----------
     y_true : array-like of shape (n_samples,)
-        Ground truth labels.
+        Ground truth (correct) target values.
 
     y_pred : array-like of shape (n_samples,)
-        Predicted labels.
+        Estimated targets as returned by a classifier.
 
     sample_weight : array-like of shape (n_samples,), default=None
-        Sample weights.
+        Sample weights, which must be non-negative.
 
     Returns
     -------
     score : float
-        Geometric mean of the per-class sensitivities.
+        Geometric mean of the sensitivities.
 
     Notes
     -----
-    Only classes present in ``y_true`` enter the geometric mean; a class
-    that is predicted but never true does not contribute a zero factor.
+    A class of ``y_pred`` absent from ``y_true`` is left out with a warning,
+    since its sensitivity is undefined. The function of the same name in
+    imbalanced-learn counts it as 0.
 
     Examples
     --------
@@ -499,13 +304,20 @@ def geometric_mean_score(y_true, y_pred, *, sample_weight=None):
     >>> geometric_mean_score(y_true, y_pred)
     0.8408964152537145
     """
-    y_true, y_pred = _check_metric_inputs(y_true, y_pred)
-    sample_weight = _check_metric_weight(y_true, sample_weight)
-    sensitivities = _recall_per_class(y_true, y_pred, sample_weight=sample_weight)
-    # A zero factor forces the product to 0; the mean of logs avoids underflow
-    if (sensitivities == 0).any():
+    y_true, y_pred, sample_weight = _check_targets(y_true, y_pred, sample_weight)
+    labels = _unique_labels(y_true, y_pred)
+    cm = _confusion_matrix(y_true, y_pred, labels=labels, sample_weight=sample_weight)
+
+    # Skip the classes absent from y_true, whose recall is undefined
+    support = cm.sum(axis=1)
+    if cm.sum(axis=0)[support == 0].any():
+        warnings.warn("y_pred contains classes not in y_true")
+    recall = np.diagonal(cm)[support > 0] / support[support > 0]
+
+    # Return 0 for a zero recall, else average the logs to avoid underflow
+    if (recall == 0).any():
         return 0.0
-    return float(np.exp(np.log(sensitivities).mean()))
+    return float(np.exp(np.log(recall).mean()))
 
 
 @validate_params(
@@ -518,33 +330,39 @@ def geometric_mean_score(y_true, y_pred, *, sample_weight=None):
     prefer_skip_nested_validation=True,
 )
 def gmsec_score(y_true, y_pred, *, labels=None, sample_weight=None):
-    """Geometric mean of the sensitivities of the extreme ordinal classes.
+    """Compute the geometric mean of the sensitivities of the extreme classes.
 
-    Proposed in [1]_ to assess the classification performance on the
-    first and the last classes of an ordinal scale. Returns the geometric
-    mean of the recall of the lowest and the highest classes that appear
-    in ``y_true``.
+    GMSEC [1]_ is the geometric mean of the sensitivities of the lowest and
+    the highest classes of ``y_true``. The best value is 1 and the worst value
+    is 0.
 
     Parameters
     ----------
     y_true : array-like of shape (n_samples,)
-        Ground truth labels.
+        Ground truth (correct) target values.
 
     y_pred : array-like of shape (n_samples,)
-        Predicted labels.
+        Estimated targets as returned by a classifier.
 
     labels : array-like of shape (n_classes,), default=None
-        Classes in ascending ordinal order, covering every value in
-        ``y_true`` and ``y_pred``. If ``None``, inferred from the data,
-        which must then be numeric.
+        List of labels in ascending ordinal order, whose positions are the
+        ranks of the classes. It must contain every label of ``y_true`` and
+        ``y_pred``. If ``None`` is given, those that appear at least once in
+        ``y_true`` or ``y_pred`` are used in sorted order, which requires
+        numeric labels, since the ordinal order of strings cannot be inferred.
 
     sample_weight : array-like of shape (n_samples,), default=None
-        Sample weights.
+        Sample weights, which must be non-negative.
 
     Returns
     -------
     score : float
         Geometric mean of the sensitivities of the extreme classes.
+
+    Notes
+    -----
+    A class of ``y_pred`` absent from ``y_true`` is left out with a warning,
+    since its sensitivity is undefined.
 
     References
     ----------
@@ -563,13 +381,16 @@ def gmsec_score(y_true, y_pred, *, labels=None, sample_weight=None):
     >>> gmsec_score(y_true, y_pred)
     0.7071067811865476
     """
-    y_true, y_pred = _check_metric_inputs(y_true, y_pred)
-    sample_weight = _check_metric_weight(y_true, sample_weight)
-    labels = _resolve_ordinal_labels(y_true, y_pred, labels)
-    sensitivities = _recall_per_class(
-        y_true, y_pred, labels=labels, sample_weight=sample_weight
-    )
-    return float(np.sqrt(sensitivities[0] * sensitivities[-1]))
+    y_true, y_pred, sample_weight = _check_targets(y_true, y_pred, sample_weight)
+    labels = _check_ordinal_labels(y_true, y_pred, labels)
+    cm = _confusion_matrix(y_true, y_pred, labels=labels, sample_weight=sample_weight)
+
+    # Take the recalls of the extreme classes of y_true
+    support = cm.sum(axis=1)
+    if cm.sum(axis=0)[support == 0].any():
+        warnings.warn("y_pred contains classes not in y_true")
+    recall = np.diagonal(cm)[support > 0] / support[support > 0]
+    return float(np.sqrt(recall[0] * recall[-1]))
 
 
 @validate_params(
@@ -581,27 +402,31 @@ def gmsec_score(y_true, y_pred, *, labels=None, sample_weight=None):
     prefer_skip_nested_validation=True,
 )
 def minimum_sensitivity_score(y_true, y_pred, *, sample_weight=None):
-    """Lowest per-class sensitivity.
+    """Compute the minimum sensitivity (MS).
 
-    Returns the minimum recall across all classes present in
-    ``y_true``. The metric flags the class on which the classifier
-    performs worst regardless of class prevalence.
+    The lowest sensitivity, or recall, of the classes of ``y_true``, that of
+    the worst recognized class. The best value is 1 and the worst value is 0.
 
     Parameters
     ----------
     y_true : array-like of shape (n_samples,)
-        Ground truth labels.
+        Ground truth (correct) target values.
 
     y_pred : array-like of shape (n_samples,)
-        Predicted labels.
+        Estimated targets as returned by a classifier.
 
     sample_weight : array-like of shape (n_samples,), default=None
-        Sample weights.
+        Sample weights, which must be non-negative.
 
     Returns
     -------
     score : float
-        Minimum per-class sensitivity.
+        Minimum sensitivity.
+
+    Notes
+    -----
+    A class of ``y_pred`` absent from ``y_true`` is left out with a warning,
+    since its sensitivity is undefined.
 
     Examples
     --------
@@ -612,10 +437,16 @@ def minimum_sensitivity_score(y_true, y_pred, *, sample_weight=None):
     >>> minimum_sensitivity_score(y_true, y_pred)
     0.5
     """
-    y_true, y_pred = _check_metric_inputs(y_true, y_pred)
-    sample_weight = _check_metric_weight(y_true, sample_weight)
-    sensitivities = _recall_per_class(y_true, y_pred, sample_weight=sample_weight)
-    return float(np.min(sensitivities))
+    y_true, y_pred, sample_weight = _check_targets(y_true, y_pred, sample_weight)
+    labels = _unique_labels(y_true, y_pred)
+    cm = _confusion_matrix(y_true, y_pred, labels=labels, sample_weight=sample_weight)
+
+    # Skip the classes absent from y_true, whose recall is undefined
+    support = cm.sum(axis=1)
+    if cm.sum(axis=0)[support == 0].any():
+        warnings.warn("y_pred contains classes not in y_true")
+    recall = np.diagonal(cm)[support > 0] / support[support > 0]
+    return float(np.min(recall))
 
 
 @validate_params(
@@ -628,32 +459,38 @@ def minimum_sensitivity_score(y_true, y_pred, *, sample_weight=None):
     prefer_skip_nested_validation=True,
 )
 def mean_extreme_sensitivity_score(y_true, y_pred, *, labels=None, sample_weight=None):
-    """Arithmetic mean of the sensitivities of the extreme ordinal classes.
+    """Compute the mean of the sensitivities of the extreme classes.
 
-    Assesses the balanced performance between the extreme classes of an
-    ordinal scale using the arithmetic mean. Returns the mean of the recall
-    of the lowest and the highest classes that appear in ``y_true``.
+    The arithmetic mean of the sensitivities of the lowest and the highest
+    classes of ``y_true``. The best value is 1 and the worst value is 0.
 
     Parameters
     ----------
     y_true : array-like of shape (n_samples,)
-        Ground truth labels.
+        Ground truth (correct) target values.
 
     y_pred : array-like of shape (n_samples,)
-        Predicted labels.
+        Estimated targets as returned by a classifier.
 
     labels : array-like of shape (n_classes,), default=None
-        Classes in ascending ordinal order, covering every value in
-        ``y_true`` and ``y_pred``. If ``None``, inferred from the data,
-        which must then be numeric.
+        List of labels in ascending ordinal order, whose positions are the
+        ranks of the classes. It must contain every label of ``y_true`` and
+        ``y_pred``. If ``None`` is given, those that appear at least once in
+        ``y_true`` or ``y_pred`` are used in sorted order, which requires
+        numeric labels, since the ordinal order of strings cannot be inferred.
 
     sample_weight : array-like of shape (n_samples,), default=None
-        Sample weights.
+        Sample weights, which must be non-negative.
 
     Returns
     -------
     score : float
-        Arithmetic mean of the sensitivities of the extreme classes.
+        Mean of the sensitivities of the extreme classes.
+
+    Notes
+    -----
+    A class of ``y_pred`` absent from ``y_true`` is left out with a warning,
+    since its sensitivity is undefined.
 
     Examples
     --------
@@ -664,13 +501,16 @@ def mean_extreme_sensitivity_score(y_true, y_pred, *, labels=None, sample_weight
     >>> mean_extreme_sensitivity_score(y_true, y_pred)
     0.75
     """
-    y_true, y_pred = _check_metric_inputs(y_true, y_pred)
-    sample_weight = _check_metric_weight(y_true, sample_weight)
-    labels = _resolve_ordinal_labels(y_true, y_pred, labels)
-    sensitivities = _recall_per_class(
-        y_true, y_pred, labels=labels, sample_weight=sample_weight
-    )
-    return float((sensitivities[0] + sensitivities[-1]) / 2.0)
+    y_true, y_pred, sample_weight = _check_targets(y_true, y_pred, sample_weight)
+    labels = _check_ordinal_labels(y_true, y_pred, labels)
+    cm = _confusion_matrix(y_true, y_pred, labels=labels, sample_weight=sample_weight)
+
+    # Take the recalls of the extreme classes of y_true
+    support = cm.sum(axis=1)
+    if cm.sum(axis=0)[support == 0].any():
+        warnings.warn("y_pred contains classes not in y_true")
+    recall = np.diagonal(cm)[support > 0] / support[support > 0]
+    return float((recall[0] + recall[-1]) / 2.0)
 
 
 @validate_params(
@@ -678,31 +518,32 @@ def mean_extreme_sensitivity_score(y_true, y_pred, *, labels=None, sample_weight
     prefer_skip_nested_validation=True,
 )
 def kendalls_tau(y_true, y_pred):
-    """Kendall's tau rank correlation coefficient.
+    """Compute Kendall's tau.
 
-    Measures the ordinal association between ``y_true`` and ``y_pred``
-    using the number of concordant minus discordant pairs. Computed via
-    :func:`scipy.stats.kendalltau`. Returns ``0.0`` when one of the
-    inputs is constant.
+    Kendall's tau-b measures the ordinal association between ``y_true`` and
+    ``y_pred`` by comparing their concordant and discordant pairs of samples,
+    with a correction for ties, as computed by :func:`scipy.stats.kendalltau`.
+    The best value is 1 and the worst value is -1.
 
     Parameters
     ----------
     y_true : array-like of shape (n_samples,)
-        Ground truth labels.
+        Ground truth (correct) target values.
 
     y_pred : array-like of shape (n_samples,)
-        Predicted labels.
+        Estimated targets as returned by a classifier.
 
     Returns
     -------
-    score : float
-        Kendall's tau in the range [-1, 1].
+    tau : float
+        Kendall's tau-b.
 
     Notes
     -----
-    Does not accept ``sample_weight`` because the underlying scipy
-    backend does not support it. Non-numeric labels are rejected: scipy
-    would coerce them and report a spurious ``0.0``.
+    The labels must be numeric, since the ordinal order of strings cannot be
+    inferred. The coefficient is undefined for a constant input, and 0.0, no
+    association, is then returned. There is no ``sample_weight``, since
+    :func:`scipy.stats.kendalltau` takes none.
 
     Examples
     --------
@@ -713,16 +554,10 @@ def kendalls_tau(y_true, y_pred):
     >>> kendalls_tau(y_true, y_pred)
     0.8140915784106943
     """
-    y_true, y_pred = _check_metric_inputs(y_true, y_pred)
-    if not (_numeric_label_order(y_true) and _numeric_label_order(y_pred)):
-        raise ValueError(
-            "kendalls_tau requires numeric labels; encode ordinal categories "
-            "as integers reflecting their order."
-        )
+    y_true, y_pred = _check_numeric_targets(y_true, y_pred)
     if np.unique(y_true).size < 2 or np.unique(y_pred).size < 2:
         return 0.0
-    corr, _ = scipy.stats.kendalltau(y_true, y_pred)
-    return float(corr)
+    return float(scipy.stats.kendalltau(y_true, y_pred).statistic)
 
 
 @validate_params(
@@ -730,32 +565,32 @@ def kendalls_tau(y_true, y_pred):
     prefer_skip_nested_validation=True,
 )
 def spearmans_rho(y_true, y_pred):
-    """Spearman's rank correlation coefficient between two ordinal vectors.
+    """Compute Spearman's rho.
 
-    A non-parametric measure of monotonic association between the ranks of
-    ``y_true`` and ``y_pred``, with average ranks assigned to ties. Computed
-    via :func:`scipy.stats.spearmanr`. Returns ``0.0`` when one of the inputs
-    is constant.
+    Spearman's rho is the Pearson correlation between the ranks of ``y_true``
+    and ``y_pred``, tied samples taking their average rank, as computed by
+    :func:`scipy.stats.spearmanr`. The best value is 1 and the worst value is
+    -1.
 
     Parameters
     ----------
     y_true : array-like of shape (n_samples,)
-        Ground truth labels.
+        Ground truth (correct) target values.
 
     y_pred : array-like of shape (n_samples,)
-        Predicted labels.
+        Estimated targets as returned by a classifier.
 
     Returns
     -------
-    score : float
-        Spearman's rho in the range [-1, 1].
+    rho : float
+        Spearman's rho.
 
     Notes
     -----
-    Does not accept ``sample_weight``: weighted Spearman is not
-    implemented in scipy and the rank correlation has no canonical
-    weighted definition. Non-numeric labels are rejected: scipy would
-    coerce them and report a spurious ``0.0``.
+    The labels must be numeric, since the ordinal order of strings cannot be
+    inferred. The coefficient is undefined for a constant input, and 0.0, no
+    association, is then returned. There is no ``sample_weight``, since
+    :func:`scipy.stats.spearmanr` takes none.
 
     Examples
     --------
@@ -766,16 +601,10 @@ def spearmans_rho(y_true, y_pred):
     >>> spearmans_rho(y_true, y_pred)
     0.8464861424907173
     """
-    y_true, y_pred = _check_metric_inputs(y_true, y_pred)
-    if not (_numeric_label_order(y_true) and _numeric_label_order(y_pred)):
-        raise ValueError(
-            "spearmans_rho requires numeric labels; encode ordinal categories "
-            "as integers reflecting their order."
-        )
+    y_true, y_pred = _check_numeric_targets(y_true, y_pred)
     if np.unique(y_true).size < 2 or np.unique(y_pred).size < 2:
         return 0.0
-    corr, _ = scipy.stats.spearmanr(y_true, y_pred)
-    return float(corr)
+    return float(scipy.stats.spearmanr(y_true, y_pred).statistic)
 
 
 @validate_params(
@@ -788,33 +617,40 @@ def spearmans_rho(y_true, y_pred):
     prefer_skip_nested_validation=True,
 )
 def weighted_kappa_score(y_true, y_pred, *, labels=None, sample_weight=None):
-    """Weighted Cohen's kappa with linear ordinal weights.
+    """Compute Cohen's weighted kappa.
 
-    A version of the kappa statistic that assigns different weights to
-    different levels of disagreement, so off-by-one errors penalise the
-    score less than far-off ones. The current implementation uses linear
-    weights ``w_{ij} = |i - j|`` over class ranks.
+    The kappa statistic compares the disagreement between ``y_true`` and
+    ``y_pred`` with the one expected by chance, weighting each disagreement by
+    the distance between the ranks of its classes, so that an error of one
+    rank costs less than a larger one. It equals
+    :func:`sklearn.metrics.cohen_kappa_score` with the same ``labels`` and
+    ``weights="linear"``.
 
     Parameters
     ----------
     y_true : array-like of shape (n_samples,)
-        Ground truth labels.
+        Ground truth (correct) target values.
 
     y_pred : array-like of shape (n_samples,)
-        Predicted labels.
+        Estimated targets as returned by a classifier.
 
     labels : array-like of shape (n_classes,), default=None
-        Classes in ascending ordinal order, covering every value in
-        ``y_true`` and ``y_pred``. If ``None``, inferred from the data,
-        which must then be numeric.
+        List of labels in ascending ordinal order, whose positions are the
+        ranks of the classes. It must contain every label of ``y_true`` and
+        ``y_pred``. If ``None`` is given, those that appear at least once in
+        ``y_true`` or ``y_pred`` are used in sorted order, which requires
+        numeric labels, since the ordinal order of strings cannot be inferred.
 
     sample_weight : array-like of shape (n_samples,), default=None
-        Sample weights forwarded to the confusion matrix.
+        Sample weights, which must be non-negative.
 
     Returns
     -------
-    score : float
-        Weighted kappa in the range [-1, 1].
+    kappa : float
+        The kappa statistic, which is a number between -1.0 and 1.0. The
+        maximum value means complete agreement, the minimum value means
+        complete disagreement, and 0.0 indicates no agreement beyond what
+        would be expected by chance.
 
     Examples
     --------
@@ -825,75 +661,65 @@ def weighted_kappa_score(y_true, y_pred, *, labels=None, sample_weight=None):
     >>> weighted_kappa_score(y_true, y_pred)
     0.7586206896551724
     """
-    y_true, y_pred = _check_metric_inputs(y_true, y_pred)
-    sample_weight = _check_metric_weight(y_true, sample_weight)
-    labels = _resolve_ordinal_labels(y_true, y_pred, labels)
-    cm = confusion_matrix(y_true, y_pred, labels=labels, sample_weight=sample_weight)
-    n_class = cm.shape[0]
-    costs = np.abs(np.arange(n_class)[:, None] - np.arange(n_class)[None, :])
-    f = 1 - costs
+    y_true, y_pred, sample_weight = _check_targets(y_true, y_pred, sample_weight)
+    labels = _check_ordinal_labels(y_true, y_pred, labels)
+    cm = _confusion_matrix(y_true, y_pred, labels=labels, sample_weight=sample_weight)
 
-    n = cm.sum()
-    x = cm / n
+    # Weigh each disagreement by the distance between its ranks
+    ranks = np.arange(len(labels))
+    costs = np.abs(ranks[:, None] - ranks)
 
-    r = x.sum(axis=1)
-    s = x.sum(axis=0)
-    Ex = r.reshape(-1, 1) * s
-    po = (x * f).sum()
-    pe = (Ex * f).sum()
-    return float((po - pe) / (1 - pe))
+    # Compare the disagreement with the one expected by chance
+    pred_totals = cm.sum(axis=0)
+    expected = np.outer(cm.sum(axis=1), pred_totals) / pred_totals.sum()
+    chance = (costs * expected).sum()
+    return float(1 - (costs * cm).sum() / chance)
 
 
 @validate_params(
     {
         "y_true": ["array-like"],
         "y_proba": ["array-like"],
-        "labels": ["array-like", None],
         "sample_weight": ["array-like", None],
+        "labels": ["array-like", None],
     },
     prefer_skip_nested_validation=True,
 )
-def ranked_probability_score_loss(y_true, y_proba, *, labels=None, sample_weight=None):
-    """Ranked probability score for ordinal class probabilities.
+def ranked_probability_score_loss(y_true, y_proba, *, sample_weight=None, labels=None):
+    """Compute the ranked probability score loss.
 
-    Quadratic distance between the cumulative ground-truth indicator
-    function and the cumulative predicted distribution, averaged over
-    samples. The lower the value, the better. Defined for ordinal targets
-    in [1]_.
+    The ranked probability score [1]_ sums over the classes the squared
+    differences between the predicted and the true cumulative distributions,
+    and averages them over the samples, so that the probability of a class far
+    from the true one costs more than that of a near one. The best value is 0
+    and the worst value is ``n_classes - 1``.
 
     Parameters
     ----------
-    y_true : array-like of shape (n_samples,)
-        Ground truth labels: 0-based column indices into ``y_proba``, or
-        raw class labels when ``labels`` is given.
+    y_true : array-like or label indicator matrix
+        Ground truth (correct) labels for n_samples samples.
 
-    y_proba : array-like of shape (n_samples, n_classes), (n_samples, 1), or (n_samples,)
-        Predicted class probability distribution. A 1-D input, or a
-        single-column 2-D input, is treated as the positive-class
-        probability of a binary problem and expanded to two columns,
-        ``[1 - p, p]``, unless ``labels`` pins the single column to a
-        one-class distribution. Every entry must lie in ``[0, 1]`` and
-        each row must sum to approximately ``1`` (``atol=1e-6, rtol=0``).
-
-    labels : array-like of shape (n_classes,), default=None
-        Class values matching the columns of ``y_proba`` (typically a
-        fitted classifier's ``classes_``), numeric and sorted in strictly
-        ascending order. If ``None``, ``y_true`` must already be column
-        indices.
+    y_proba : array-like of shape (n_samples,) or (n_samples, n_classes)
+        Predicted probabilities, as returned by a classifier's
+        ``predict_proba`` method. If ``y_proba.shape = (n_samples,)`` the
+        probabilities provided are assumed to be that of the positive class.
+        The columns of ``y_proba`` are assumed to correspond to ``labels``, in
+        their order.
 
     sample_weight : array-like of shape (n_samples,), default=None
-        Sample weights forwarded to :func:`numpy.average`.
+        Sample weights, which must be non-negative.
+
+    labels : array-like of shape (n_classes,), default=None
+        Class labels in ascending ordinal order, that of the columns of
+        ``y_proba``, such as the ``classes_`` of a fitted classifier. If not
+        provided, labels will be inferred from ``y_true`` in sorted order,
+        which requires numeric labels, since the ordinal order of strings
+        cannot be inferred.
 
     Returns
     -------
     score : float
-        Ranked probability score, in the range ``[0, n_classes - 1]``.
-        Lower is better.
-
-    Notes
-    -----
-    A ``y_true`` class with no matching ``y_proba`` column raises
-    ``ValueError``, as in :func:`sklearn.metrics.log_loss`.
+        Ranked probability score loss.
 
     References
     ----------
@@ -907,23 +733,23 @@ def ranked_probability_score_loss(y_true, y_proba, *, labels=None, sample_weight
     >>> import numpy as np
     >>> from skordinal.metrics import ranked_probability_score_loss
     >>> y_true = np.array([0, 0, 3, 2])
-    >>> y_pred = np.array(
+    >>> y_proba = np.array(
     ...     [[0.2, 0.4, 0.2, 0.2],
     ...      [0.7, 0.1, 0.1, 0.1],
     ...      [0.5, 0.05, 0.1, 0.35],
     ...      [0.1, 0.05, 0.65, 0.2]])
-    >>> ranked_probability_score_loss(y_true, y_pred)
+    >>> ranked_probability_score_loss(y_true, y_proba, labels=[0, 1, 2, 3])
     0.5068750000000001
-    >>> ranked_probability_score_loss(y_true + 1, y_pred, labels=np.array([1, 2, 3, 4]))
+    >>> ranked_probability_score_loss(y_true + 1, y_proba, labels=[1, 2, 3, 4])
     0.5068750000000001
     """
-    y_true, y_proba = _check_proba_inputs(y_true, y_proba, labels=labels)
-    sample_weight = _check_metric_weight(y_true, sample_weight)
+    y_true, y_proba, sample_weight = _validate_multiclass_probabilistic_prediction(
+        y_true, y_proba, sample_weight, labels
+    )
 
-    y_oh = np.zeros_like(y_proba)
-    y_oh[np.arange(y_proba.shape[0]), y_true] = 1.0
-
-    per_sample = np.power(y_proba.cumsum(axis=1) - y_oh.cumsum(axis=1), 2).sum(axis=1)
+    # Compare the cumulative distributions below the last class, where both are one
+    cum_true = np.arange(y_proba.shape[1] - 1) >= y_true[:, None]
+    per_sample = ((y_proba[:, :-1].cumsum(axis=1) - cum_true) ** 2).sum(axis=1)
     return float(np.average(per_sample, weights=sample_weight))
 
 

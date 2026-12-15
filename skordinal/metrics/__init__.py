@@ -1,4 +1,4 @@
-"""Metrics module."""
+"""Ordinal classification metrics and their scorers."""
 
 from sklearn.metrics import accuracy_score, mean_absolute_error
 
