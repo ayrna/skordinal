@@ -2,7 +2,8 @@
 
 import numpy as np
 import pytest
-from numpy.testing import assert_allclose
+from numpy.testing import assert_allclose, assert_array_equal
+from sklearn.exceptions import UndefinedMetricWarning
 from sklearn.metrics import cohen_kappa_score
 
 from skordinal.metrics import (
@@ -197,6 +198,7 @@ def test_spearmans_rho_known_values(y_true, y_pred, expected):
     assert_allclose(spearmans_rho(y_true, y_pred), expected)
 
 
+@pytest.mark.parametrize("weights", ["linear", "quadratic"])
 @pytest.mark.parametrize(
     "sample_weight",
     [
@@ -204,16 +206,28 @@ def test_spearmans_rho_known_values(y_true, y_pred, expected):
         pytest.param([0.5, 1.0, 2.0, 0.3, 1.5, 1.0, 0.7, 2.5], id="weighted"),
     ],
 )
-def test_weighted_kappa_score_matches_sklearn(sample_weight):
-    """weighted_kappa_score is cohen_kappa_score with linear weights."""
+def test_weighted_kappa_score_matches_sklearn(weights, sample_weight):
+    """weighted_kappa_score is cohen_kappa_score with the same weights."""
     y_true = np.array([0, 0, 1, 2, 3, 0, 2, 1])
     y_pred = np.array([0, 1, 1, 2, 3, 0, 1, 3])
     assert_allclose(
-        weighted_kappa_score(y_true, y_pred, sample_weight=sample_weight),
-        cohen_kappa_score(
-            y_true, y_pred, weights="linear", sample_weight=sample_weight
+        weighted_kappa_score(
+            y_true, y_pred, weights=weights, sample_weight=sample_weight
         ),
+        cohen_kappa_score(y_true, y_pred, weights=weights, sample_weight=sample_weight),
     )
+
+
+@pytest.mark.parametrize("replace_undefined_by", [np.nan, 0.0])
+def test_weighted_kappa_score_undefined(replace_undefined_by):
+    """A single shared class warns and returns replace_undefined_by."""
+    with pytest.warns(
+        UndefinedMetricWarning, match="`weighted_kappa_score` is undefined"
+    ):
+        score = weighted_kappa_score(
+            [1, 1, 1], [1, 1, 1], replace_undefined_by=replace_undefined_by
+        )
+    assert_array_equal(score, replace_undefined_by)
 
 
 @pytest.mark.parametrize(

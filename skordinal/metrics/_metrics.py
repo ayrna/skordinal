@@ -1,11 +1,13 @@
 """Metrics for ordinal classification."""
 
 import warnings
+from numbers import Real
 
 import numpy as np
 import scipy.stats
+from sklearn.exceptions import UndefinedMetricWarning
 from sklearn.metrics import accuracy_score, mean_absolute_error
-from sklearn.utils._param_validation import validate_params
+from sklearn.utils._param_validation import Interval, StrOptions, validate_params
 
 from ._base import (
     _check_numeric_targets,
@@ -612,11 +614,21 @@ def spearmans_rho(y_true, y_pred):
         "y_true": ["array-like"],
         "y_pred": ["array-like"],
         "labels": ["array-like", None],
+        "weights": [StrOptions({"linear", "quadratic"})],
         "sample_weight": ["array-like", None],
+        "replace_undefined_by": [Interval(Real, -1.0, 1.0, closed="both"), "nan"],
     },
     prefer_skip_nested_validation=True,
 )
-def weighted_kappa_score(y_true, y_pred, *, labels=None, sample_weight=None):
+def weighted_kappa_score(
+    y_true,
+    y_pred,
+    *,
+    labels=None,
+    weights="linear",
+    sample_weight=None,
+    replace_undefined_by=np.nan,
+):
     """Compute Cohen's weighted kappa.
 
     The kappa statistic compares the disagreement between ``y_true`` and
@@ -624,7 +636,7 @@ def weighted_kappa_score(y_true, y_pred, *, labels=None, sample_weight=None):
     the distance between the ranks of its classes, so that an error of one
     rank costs less than a larger one. It equals
     :func:`sklearn.metrics.cohen_kappa_score` with the same ``labels`` and
-    ``weights="linear"``.
+    ``weights``.
 
     Parameters
     ----------
@@ -641,8 +653,21 @@ def weighted_kappa_score(y_true, y_pred, *, labels=None, sample_weight=None):
         ``y_true`` or ``y_pred`` are used in sorted order, which requires
         numeric labels, since the ordinal order of strings cannot be inferred.
 
+    weights : {"linear", "quadratic"}, default="linear"
+        Weighting type to calculate the score, ``"linear"`` for the cost
+        ``|i - j|`` and ``"quadratic"`` for the cost ``(i - j) ** 2`` between
+        the ranks ``i`` and ``j``. The unweighted kappa, which ignores the
+        order of the classes, is :func:`sklearn.metrics.cohen_kappa_score`.
+
     sample_weight : array-like of shape (n_samples,), default=None
         Sample weights, which must be non-negative.
+
+    replace_undefined_by : np.nan, float in [-1.0, 1.0], default=np.nan
+        Sets the return value when the metric is undefined. This can happen
+        when ``y_true`` and ``y_pred`` hold a single label, the same in both.
+        In this case, an :class:`~sklearn.exceptions.UndefinedMetricWarning` is
+        raised. It takes ``np.nan`` to return ``np.nan``, or a floating point
+        value in the range of [-1.0, 1.0] to return a specific value.
 
     Returns
     -------
@@ -660,6 +685,8 @@ def weighted_kappa_score(y_true, y_pred, *, labels=None, sample_weight=None):
     >>> y_pred = np.array([0, 1, 1, 2, 3, 0, 1])
     >>> weighted_kappa_score(y_true, y_pred)
     0.7586206896551724
+    >>> weighted_kappa_score(y_true, y_pred, weights="quadratic")
+    0.8771929824561403
     """
     y_true, y_pred, sample_weight = _check_targets(y_true, y_pred, sample_weight)
     labels = _check_ordinal_labels(y_true, y_pred, labels)
@@ -668,11 +695,22 @@ def weighted_kappa_score(y_true, y_pred, *, labels=None, sample_weight=None):
     # Weigh each disagreement by the distance between its ranks
     ranks = np.arange(len(labels))
     costs = np.abs(ranks[:, None] - ranks)
+    if weights == "quadratic":
+        costs = costs**2
 
     # Compare the disagreement with the one expected by chance
     pred_totals = cm.sum(axis=0)
     expected = np.outer(cm.sum(axis=1), pred_totals) / pred_totals.sum()
     chance = (costs * expected).sum()
+    if chance == 0:
+        warnings.warn(
+            "`y_true`, `y_pred` and `labels` have only one label in common. "
+            "`weighted_kappa_score` is undefined and set to the value defined by the "
+            f"`replace_undefined_by` param, which is set to {replace_undefined_by}.",
+            UndefinedMetricWarning,
+            stacklevel=2,
+        )
+        return float(replace_undefined_by)
     return float(1 - (costs * cm).sum() / chance)
 
 
