@@ -317,9 +317,11 @@ class _BaseThresholdLoss(BaseLoss):
             Probability that each sample belongs to class ``k`` or a lower one,
             in column ``k``.
         """
-        return self.margin.cumproba(  # type: ignore[attr-defined]
-            thresholds - raw_prediction[:, None]
-        )
+        # Margins between extreme finite floats overflow to infinities, exact here
+        with np.errstate(over="ignore"):
+            return self.margin.cumproba(  # type: ignore[attr-defined]
+                thresholds - raw_prediction[:, None]
+            )
 
     @abstractmethod
     def _pairs(self, log_masses):
