@@ -3,6 +3,7 @@
 import logging
 
 __all__ = [
+    "base",
     "datasets",
     "discriminant_analysis",
     "ensemble",

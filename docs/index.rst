@@ -62,3 +62,4 @@ model, dataset and resample and writes the aggregated results to disk.
    getting_started
    auto_examples/index
    api/index
+   glossary

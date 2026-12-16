@@ -6,7 +6,7 @@ import pytest
 from scipy.optimize import OptimizeResult
 from sklearn.exceptions import ConvergenceWarning
 
-from skordinal.utils._optimize import _check_optimize_result
+from skordinal.utils.optimize import _check_optimize_result
 
 
 def test_cor_converged_returns_nit_without_warning():
