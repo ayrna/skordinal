@@ -50,6 +50,18 @@ def problem(request):
     return arrays
 
 
+@pytest.fixture(params=["single", "per_threshold"])
+def shaped_problem(request, problem):
+    """Return the problem with one projection per sample, or one per threshold."""
+    y, f, thresholds, sample_weight = problem
+    if request.param == "per_threshold":
+        # Lower the projection at each threshold, so that no margin crosses another
+        steps = np.random.RandomState(2).uniform(0.0, 0.2, (len(y), len(thresholds)))
+        f = f[:, None] - np.cumsum(steps, axis=1)
+        f.flags.writeable = False
+    return y, f, thresholds, sample_weight
+
+
 @pytest.fixture(
     params=[
         pytest.param((2, False), id="K2"),
@@ -173,16 +185,19 @@ def test_loss_outputs(loss, problem):
     assert all(a.shape == (m,) and a.dtype == np.float64 for a in per_threshold)
 
 
-def test_loss_methods_agree(loss, problem):
+def test_loss_methods_agree(loss, shaped_problem):
     """The methods agree on the loss and on the gradient."""
-    y, f, thresholds, sample_weight = problem
+    y, f, thresholds, sample_weight = shaped_problem
     args = (y, f, thresholds, sample_weight)
 
     value, grad, _ = loss.loss_gradient(*args)
 
-    # Compare loss and gradient_hessian with loss_gradient
+    # Compare loss with loss_gradient
     assert_array_equal(loss.loss(*args), value)
-    assert_allclose(loss.gradient_hessian(*args)[0], grad)
+
+    # Compare gradient_hessian, which takes one projection, with loss_gradient
+    if f.ndim == 1:
+        assert_allclose(loss.gradient_hessian(*args)[0], grad)
 
 
 def test_sample_weight_multiplies(loss, problem):
@@ -206,9 +221,9 @@ def test_sample_weight_multiplies(loss, problem):
     assert_allclose(hess, weight * hess_ref)
 
 
-def test_gradients_numerically(loss, problem):
+def test_gradients_numerically(loss, shaped_problem):
     """Both gradients match central differences of the loss."""
-    y, f, thresholds, sample_weight = problem
+    y, f, thresholds, sample_weight = shaped_problem
 
     _, grad, grad_thresholds = loss.loss_gradient(y, f, thresholds, sample_weight)
 
@@ -228,6 +243,32 @@ def test_gradients_numerically(loss, problem):
         eps=1e-3,
     )
     assert_allclose(grad_thresholds, numeric_thresholds[0], atol=1e-11, equal_nan=False)
+
+
+def test_equal_projections_per_threshold(loss, problem):
+    """A projection repeated at every threshold gives the outputs of a single one."""
+    y, f, thresholds, sample_weight = problem
+    m = len(thresholds)
+    f_wide = np.repeat(f[:, None], m, axis=1)
+
+    # Evaluate the loss and its gradients for both shapes
+    value, grad, grad_thresholds = loss.loss_gradient(y, f, thresholds, sample_weight)
+    value_wide, grad_wide, grad_thresholds_wide = loss.loss_gradient(
+        y, f_wide, thresholds, sample_weight
+    )
+
+    # Compare per sample and threshold, a single projection moving every margin
+    assert grad_wide.shape == (len(y), m)
+    assert_allclose(value_wide, value)
+    assert_allclose(grad_thresholds_wide, grad_thresholds)
+    assert_allclose(grad_wide.sum(axis=1), grad)
+
+    # Predict the same probabilities from both shapes
+    if loss.is_probabilistic:
+        assert_allclose(
+            loss.predict_cumproba(f_wide, thresholds),
+            loss.predict_cumproba(f, thresholds),
+        )
 
 
 @pytest.mark.parametrize("margin", MARGINS)
