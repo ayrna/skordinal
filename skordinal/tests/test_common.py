@@ -27,6 +27,7 @@ from skordinal.reduction import (
     RegressionClassifier,
 )
 from skordinal.svm import SVOR
+from skordinal.tree import OrdinalDecisionTreeClassifier
 
 INIT_PARAMS: dict[type, list[dict]] = {
     CostSensitiveClassifier: [dict(estimator=LogisticRegression())],
@@ -55,6 +56,10 @@ INIT_PARAMS: dict[type, list[dict]] = {
     NNPOM: [dict(n_hidden=5, max_iter=100, random_state=0)],
     OPBE: [dict(estimator=SVOR())],
     ORBoost: [dict(), dict(loss_form="full")],
+    OrdinalDecisionTreeClassifier: [
+        dict(random_state=0),
+        dict(criterion="gini", random_state=0),
+    ],
     OrdinalDecompositionClassifier: [
         dict(estimator=LogisticRegression()),
         dict(

@@ -60,6 +60,7 @@ model, dataset and resample and writes the aggregated results to disk.
    :caption: Contents
 
    getting_started
+   user_guide
    auto_examples/index
    api/index
    glossary

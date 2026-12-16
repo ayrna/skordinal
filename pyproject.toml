@@ -71,6 +71,7 @@ docs = [
     "numpydoc",
     "sphinx-gallery>=0.19",
     "matplotlib",
+    "pytest>=7.0",
 ]
 
 [project.urls]
