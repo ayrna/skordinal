@@ -271,8 +271,13 @@ class Experiment:
             test_predicted_y = np.asarray(best_estimator.predict(test_inputs))
             elapsed = perf_counter() - start
 
-        # The fitted scale, so a split missing a class keeps its real gaps
+        # The fitted scale, so a split missing a class keeps its real gaps.
+        # A class present only in the test split extends it, as the metrics
+        # require labels to cover y_true.
         classes = getattr(best_estimator, "classes_", None)
+        test_classes = classes
+        if classes is not None and y_test is not None:
+            test_classes = np.union1d(classes, y_test)
         train_metrics: OrderedDict[str, Any] = OrderedDict()
         test_metrics: OrderedDict[str, Any] = OrderedDict()
         for metric_name in self.eval_metrics:
@@ -285,7 +290,7 @@ class Experiment:
             if y_test is not None:
                 assert test_predicted_y is not None
                 test_score = _compute_metric(
-                    metric_name, y_test, test_predicted_y, labels=classes
+                    metric_name, y_test, test_predicted_y, labels=test_classes
                 )
                 test_metrics[metric_name + "_test"] = test_score
 
