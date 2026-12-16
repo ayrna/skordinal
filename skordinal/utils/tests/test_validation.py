@@ -9,6 +9,7 @@ from sklearn.exceptions import DataConversionWarning
 from skordinal.utils.validation import (
     _check_classes,
     _check_sample_weight,
+    _compute_class_sample_weight,
     _encode,
     _is_numeric,
     _weight_by_class,
@@ -327,6 +328,24 @@ def test_check_sample_weight_rejects(sample_weight, kwargs, match):
     """Weights of the wrong shape, all zero, or negative when forbidden raise."""
     with pytest.raises(ValueError, match=match):
         _check_sample_weight(sample_weight, np.zeros((3, 2)), **kwargs)
+
+
+@pytest.mark.parametrize(
+    "class_weight, expected",
+    [
+        (None, [1.0, 1.0, 1.0, 1.0]),
+        ("balanced", [2 / 3, 2 / 3, 2 / 3, 2.0]),
+        ({10: 0.0, 30: 2.0}, [0.0, 0.0, 0.0, 2.0]),
+    ],
+)
+def test_class_sample_weight_preserves_valid_weights(class_weight, expected):
+    """Weights preserve label mapping, balanced weights and individual zeros."""
+    classes = np.array([30, 10])
+    y_encoded = np.array([1, 1, 1, 0], dtype=np.intp)
+    weights = _compute_class_sample_weight(class_weight, classes, y_encoded)
+
+    assert_allclose(weights, expected)
+    assert weights.dtype == np.float64
 
 
 def test_weight_by_class_zero_weight_class():
