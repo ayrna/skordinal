@@ -1,6 +1,7 @@
 """Scorer registry for ordinal classification metrics."""
 
 import copy
+from inspect import signature
 
 from sklearn.metrics import accuracy_score, make_scorer, mean_absolute_error
 from sklearn.utils._param_validation import validate_params
@@ -44,8 +45,11 @@ _SCORERS = {
 }
 
 
-@validate_params({"scoring": [str, callable, None]}, prefer_skip_nested_validation=True)
-def get_ordinal_scorer(scoring):
+@validate_params(
+    {"scoring": [str, callable, None], "labels": ["array-like", None]},
+    prefer_skip_nested_validation=True,
+)
+def get_ordinal_scorer(scoring, *, labels=None):
     """Return a scikit-learn-compatible scorer.
 
     Every registered scorer is greater-is-better, matching the
@@ -59,6 +63,16 @@ def get_ordinal_scorer(scoring):
         list. Leading and trailing whitespace is stripped before lookup.
         A callable is returned as is, and ``None`` returns ``None``,
         matching :func:`sklearn.metrics.get_scorer`.
+
+    labels : array-like of shape (n_classes,), default=None
+        Ordinal scale in increasing order, forwarded as ``labels`` to a
+        registered metric that accepts it. Without it, each scored split
+        takes the union of its true and predicted labels as the scale. A
+        cross-validation fold that holds and predicts no sample of an
+        intermediate class then collapses the rank gap that class spans.
+        Pass the classes of the full training set to score every fold on
+        the same scale. A metric without a ``labels`` argument and a
+        callable ``scoring`` ignore it.
 
     Returns
     -------
@@ -88,7 +102,10 @@ def get_ordinal_scorer(scoring):
         return scoring
     key = scoring.strip()
     if key in _SCORERS:
-        return copy.deepcopy(_SCORERS[key])
+        scorer = copy.deepcopy(_SCORERS[key])
+        if labels is not None and "labels" in signature(scorer._score_func).parameters:
+            scorer._kwargs["labels"] = labels
+        return scorer
     if f"neg_{key}" in _SCORERS:
         raise ValueError(
             f"Unknown scorer name: {scoring!r}. A scorer must be "

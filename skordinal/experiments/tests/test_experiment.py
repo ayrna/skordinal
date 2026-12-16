@@ -210,6 +210,62 @@ def test_run_search_accepts_array_grid_and_scalar_entry(split_with_test):
     assert result.best_model.kernel == "linear"
 
 
+@pytest.mark.parametrize(
+    "metric",
+    ["accuracy_off1_score", "weighted_kappa"],
+)
+def test_run_tuning_scores_every_fold_on_the_training_scale(monkeypatch, metric):
+    """The search scores each fold with the classes of the training split."""
+    from sklearn.model_selection import GridSearchCV, StratifiedKFold
+
+    from skordinal.experiments import _experiment
+    from skordinal.metrics import accuracy_off1_score, weighted_kappa
+
+    metric_fn = {
+        "accuracy_off1_score": accuracy_off1_score,
+        "weighted_kappa": weighted_kappa,
+    }[metric]
+    searches = []
+
+    class _SpySearch(GridSearchCV):
+        def fit(self, *args, **kwargs):
+            searches.append(self)
+            return super().fit(*args, **kwargs)
+
+    monkeypatch.setattr(_experiment, "GridSearchCV", _SpySearch)
+    # Class 2 has two samples, so a validation fold can lack it
+    y = np.r_[np.zeros(20), np.ones(20), np.full(2, 2), np.full(20, 3), np.full(20, 4)]
+    y = y.astype(int)
+    X = y[:, None] + 0.9 * np.random.default_rng(0).standard_normal((y.size, 1))
+    conf = ModelConfig(SVC(), param_grid={"C": [0.1, 1.0]})
+    experiment = Experiment(
+        conf, eval_metrics=[metric], tuning_metric=metric, cv=3, random_state=0
+    )
+
+    experiment.run(
+        X, y, None, None, dataset_name="ds", classifier_name="c", resample_id=0
+    )
+
+    search = searches[0]
+    folds = StratifiedKFold(n_splits=3, shuffle=True, random_state=0)
+    expected = [
+        np.mean(
+            [
+                metric_fn(
+                    y[valid],
+                    SVC(random_state=0, **params)
+                    .fit(X[train], y[train])
+                    .predict(X[valid]),
+                    labels=np.unique(y),
+                )
+                for train, valid in folds.split(X, y)
+            ]
+        )
+        for params in search.cv_results_["params"]
+    ]
+    npt.assert_allclose(search.cv_results_["mean_test_score"], expected)
+
+
 def test_run_rejects_y_test_without_x_test(split_train_only):
     """y_test without X_test raises ValueError, not a bare assert."""
     X_train, y_train, _, _ = split_train_only

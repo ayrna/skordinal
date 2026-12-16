@@ -232,7 +232,8 @@ class Experiment:
         # Keep the refit metadata in locals, never on the estimator itself
         base = self.model.build(self.random_state)
         if self.model.needs_search:
-            scorer = get_ordinal_scorer(self.tuning_metric)
+            # Score every fold on the training scale: a fold may lack a class
+            scorer = get_ordinal_scorer(self.tuning_metric, labels=np.unique(y_train))
             splitter = StratifiedKFold(
                 n_splits=self.cv, shuffle=True, random_state=self.random_state
             )

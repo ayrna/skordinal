@@ -1,7 +1,10 @@
 """Tests for the public scorer API."""
 
+import inspect
+
 import numpy as np
 import pytest
+from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import GridSearchCV, StratifiedKFold
 from sklearn.utils._param_validation import InvalidParameterError
@@ -131,3 +134,51 @@ def test_get_ordinal_scorer_rejects(name, exception, match):
 def test_whitespace_stripped():
     """Leading and trailing whitespace in the name is ignored."""
     assert get_ordinal_scorer("  neg_mean_absolute_error  ")._sign == -1
+
+
+class _FixedPredictions(ClassifierMixin, BaseEstimator):
+    """Fitted classifier that returns fixed predictions."""
+
+    def __init__(self, predictions):
+        self.predictions = predictions
+        self.classes_ = np.unique(predictions)
+
+    def predict(self, X):
+        return self.predictions
+
+
+def test_get_ordinal_scorer_labels_name_the_full_scale():
+    """A fold without the middle class is scored on the full ordinal scale."""
+    y_true = np.array([0, 0, 1, 3, 4, 4])
+    y_pred = np.array([0, 0, 3, 3, 4, 4])  # the class 1 sample is two ranks off
+    model = _FixedPredictions(y_pred)
+    X = np.zeros((y_true.size, 1))
+
+    default = get_ordinal_scorer("accuracy_off1_score")
+    scaled = get_ordinal_scorer("accuracy_off1_score", labels=[0, 1, 2, 3, 4])
+
+    assert default(model, X, y_true) == accuracy_off1_score(y_true, y_pred)
+    assert default(model, X, y_true) == 1.0
+    assert scaled(model, X, y_true) == accuracy_off1_score(
+        y_true, y_pred, labels=[0, 1, 2, 3, 4]
+    )
+    assert scaled(model, X, y_true) == pytest.approx(5 / 6)
+
+
+@pytest.mark.parametrize("name, metric_fn, sign", _EXPECTED_SCORERS)
+def test_get_ordinal_scorer_labels_keep_the_contract(name, metric_fn, sign):
+    """Labels reach only the metrics that accept them and keep the sign."""
+    scorer = get_ordinal_scorer(name, labels=[0, 1, 2])
+    assert scorer._score_func is metric_fn
+    assert scorer._sign == sign
+    takes_labels = "labels" in inspect.signature(metric_fn).parameters
+    assert ("labels" in scorer._kwargs) is takes_labels
+    assert "labels" not in get_ordinal_scorer(name)._kwargs
+
+
+def test_get_ordinal_scorer_labels_leave_callable_and_none_unchanged():
+    def custom(estimator, X, y):
+        return 0.0
+
+    assert get_ordinal_scorer(custom, labels=[0, 1]) is custom
+    assert get_ordinal_scorer(None, labels=[0, 1]) is None
