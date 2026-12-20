@@ -57,12 +57,50 @@ _REPAIR_MAX_BATCH_COLUMNS = 32
 
 
 @cache
-def _batch_pava_matches_scipy() -> bool:
-    """Tell whether the batched pooling rounds as SciPy's isotonic regression."""
+def _scipy_fused_sums():
+    """Return which pooled sums SciPy's isotonic regression fuses, None if unknown.
+
+    The pair tells whether SciPy rounds once the weighted sum of a new block and the
+    previous one, and the sum that absorbs a preceding block, as a compiler that
+    contracts multiply and add into a fused multiply-add does. ``None`` means that
+    no choice of the two reproduces SciPy.
+    """
     # One row pools a value into a block of three, the other pools such a block back
     probes = np.array([[0.5, 0.7, 0.1, 0.4, 1.0], [0.1, 0.1, 0.0, 0.1, 0.0]])
     scalar = np.stack([isotonic_regression(row).x for row in probes])
-    return np.array_equal(_batched_isotonic_regression(probes), scalar)
+    for fused in ((False, False), (True, True), (True, False), (False, True)):
+        if np.array_equal(_batched_isotonic_regression(probes, fused), scalar):
+            return fused
+    return None
+
+
+def _exact_fma(a, b, c):
+    """Return ``a * b + c`` rounded once, for integers ``a`` below ``2**26``.
+
+    Veltkamp's split of ``b`` makes ``a * b`` an exact sum of two doubles (Dekker
+    1971), Knuth's two-sum does the same for the rounded product plus ``c``, and the
+    rounding to odd of the low part makes the last sum round as the exact value
+    (Boldo and Melquiond 2008).
+    """
+    # Write a times b exactly as its rounded product plus an error
+    split = b * 134217729.0
+    b_high = split - (split - b)
+    product = a * b
+    product_error = (a * b_high - product) + a * (b - b_high)
+
+    # Write the rounded product plus c exactly as their rounded sum plus an error
+    total = product + c
+    shift = total - product
+    sum_error = (product - (total - shift)) + (c - shift)
+
+    # Add both errors and round that low part to odd
+    low = product_error + sum_error
+    shift = low - product_error
+    residual = (product_error - (low - shift)) + (sum_error - shift)
+    bits = low.view(np.int64)
+    even = (residual != 0.0) & (low != 0.0) & (bits & 1 == 0)
+    bits[even] += np.where((residual[even] > 0.0) == (low[even] > 0.0), 1, -1)
+    return total + low
 
 
 def _isotonic_repair(cumproba, diffs):
@@ -70,8 +108,9 @@ def _isotonic_repair(cumproba, diffs):
 
     ``diffs`` is ``np.diff(cumproba, axis=1)``. Rows of up to
     ``_REPAIR_MAX_BATCH_COLUMNS`` columns go together through
-    ``_batched_isotonic_regression`` when it rounds as the installed SciPy, and the
-    others through SciPy's ``isotonic_regression`` one at a time.
+    ``_batched_isotonic_regression``, fusing the pooled sums that the installed
+    SciPy fuses, and the others through SciPy's ``isotonic_regression`` one at a
+    time, as do all of them if SciPy rounds in a way neither choice reproduces.
     """
     repaired = cumproba.copy()
 
@@ -82,7 +121,10 @@ def _isotonic_repair(cumproba, diffs):
 
     # Call SciPy row by row on wide rows or where its rounding differs
     n_cols = cumproba.shape[1]
-    if n_cols > _REPAIR_MAX_BATCH_COLUMNS or not _batch_pava_matches_scipy():
+    fused = None
+    if n_cols <= _REPAIR_MAX_BATCH_COLUMNS:
+        fused = _scipy_fused_sums()
+    if fused is None:
         for row in rows:
             fitted = isotonic_regression(cumproba[row]).x
             np.clip(fitted, 0.0, 1.0, out=repaired[row])
@@ -92,17 +134,18 @@ def _isotonic_repair(cumproba, diffs):
     chunk_size = max(1, _REPAIR_CHUNK_ELEMENTS // n_cols)
     for start in range(0, rows.size, chunk_size):
         chunk = rows[start : start + chunk_size]
-        fitted = _batched_isotonic_regression(cumproba[chunk])
+        fitted = _batched_isotonic_regression(cumproba[chunk], fused)
         repaired[chunk] = np.clip(fitted, 0.0, 1.0)
     return repaired
 
 
-def _batched_isotonic_regression(values: NDArray[np.float64]) -> NDArray[np.float64]:
+def _batched_isotonic_regression(values, fused=(False, False)):
     """Apply SciPy's pool adjacent violators algorithm to every row at once.
 
     The rows advance together through the steps of SciPy's ``isotonic_regression``
     (Busing 2022) in its order of operations, so that each block mean rounds as
-    there. Only the rows that pool in a step take part in its inner loops.
+    there. Only the rows that pool in a step take part in its inner loops. ``fused``
+    tells which pooled sums are rounded once, as ``_scipy_fused_sums`` returns.
     """
     # Start each row with its first value as the only block
     n_rows, width = values.shape
@@ -130,7 +173,11 @@ def _batched_isotonic_regression(values: NDArray[np.float64]) -> NDArray[np.floa
             pooled_rows = rows[violations]
             previous = block[violations] - 1
             previous_weight = weights[pooled_rows, previous]
-            total = means[pooled_rows, previous] * previous_weight + mean[violations]
+            previous_mean = means[pooled_rows, previous]
+            if fused[0]:
+                total = _exact_fma(previous_weight, previous_mean, mean[violations])
+            else:
+                total = previous_mean * previous_weight + mean[violations]
             block[violations] = previous
             start[violations] = starts[pooled_rows, previous]
             weight[violations] += previous_weight
@@ -161,8 +208,14 @@ def _batched_isotonic_regression(values: NDArray[np.float64]) -> NDArray[np.floa
                 backward = backward[merge]
                 destinations = destinations[merge]
                 previous = previous[merge]
+                previous_mean = previous_mean[merge]
                 previous_weight = weights[pooled_rows[backward], previous]
-                total[backward] += previous_mean[merge] * previous_weight
+                if fused[1]:
+                    total[backward] = _exact_fma(
+                        previous_weight, previous_mean, total[backward]
+                    )
+                else:
+                    total[backward] += previous_mean * previous_weight
                 weight[destinations] += previous_weight
                 mean[destinations] = total[backward] / weight[destinations]
                 block[destinations] = previous
