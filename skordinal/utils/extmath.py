@@ -184,12 +184,16 @@ def _batched_isotonic_regression(values, fused=(False, False)):
 
             # Absorb the following values while they do not exceed the block mean
             forward = np.arange(violations.size)
-            while forward.size:
+            while True:
                 forward = forward[position[violations[forward]] < width - 1]
+                if not forward.size:
+                    break
                 destinations = violations[forward]
                 following = values[pooled_rows[forward], position[destinations] + 1]
                 merge = mean[destinations] >= following
                 forward = forward[merge]
+                if not forward.size:
+                    break
                 destinations = destinations[merge]
                 position[destinations] += 1
                 weight[destinations] += 1
@@ -198,13 +202,17 @@ def _batched_isotonic_regression(values, fused=(False, False)):
 
             # Absorb the preceding blocks while they are not below the block mean
             backward = np.arange(violations.size)
-            while backward.size:
+            while True:
                 backward = backward[block[violations[backward]] > 0]
+                if not backward.size:
+                    break
                 destinations = violations[backward]
                 previous = block[destinations] - 1
                 previous_mean = means[pooled_rows[backward], previous]
                 merge = previous_mean >= mean[destinations]
                 backward = backward[merge]
+                if not backward.size:
+                    break
                 destinations = destinations[merge]
                 previous = previous[merge]
                 previous_mean = previous_mean[merge]
