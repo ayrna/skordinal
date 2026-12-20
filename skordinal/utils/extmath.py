@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from functools import cache
+
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
-from sklearn.isotonic import isotonic_regression
+from scipy.optimize import isotonic_regression
 from sklearn.utils import check_array
 from sklearn.utils.extmath import softmax
 
@@ -50,20 +52,122 @@ def _check_cumproba(cumproba):
     return cumproba
 
 
-def _isotonic_repair(cumproba, diffs):
-    """Repair non-monotonic rows of an already validated cumproba matrix.
+_REPAIR_CHUNK_ELEMENTS = 2**18
+_REPAIR_MAX_BATCH_COLUMNS = 32
 
-    ``diffs`` is the caller's ``np.diff(cumproba, axis=1)``, passed in so
-    it is not recomputed here.
-    """
+
+@cache
+def _batch_pava_matches_scipy() -> bool:
+    """Check whether SciPy and NumPy round pooled sums identically."""
+    # SciPy may fuse multiply-add operations. These rows expose differing
+    # rounding during the initial merge and backward pooling, respectively.
+    probes = np.array([[0.5, 0.7, 0.1, 0.4, 1.0], [0.1, 0.1, 0.0, 0.1, 0.0]])
+    scalar = np.stack([isotonic_regression(row).x for row in probes])
+    return np.array_equal(_batched_isotonic_regression(probes), scalar)
+
+
+def _isotonic_repair(cumproba, diffs):
+    """Repair the non-monotonic rows of an already validated matrix."""
     repaired = cumproba.copy()
-    # Refit only violating rows; isotonic regression leaves monotone
-    # in-range rows unchanged
-    for i in np.flatnonzero((diffs < 0.0).any(axis=1)):
-        repaired[i] = isotonic_regression(
-            cumproba[i], y_min=0.0, y_max=1.0, increasing=True
-        )
+    rows = np.flatnonzero((diffs < 0.0).any(axis=1))
+    if not rows.size:
+        return repaired
+
+    n_cols = cumproba.shape[1]
+    if n_cols > _REPAIR_MAX_BATCH_COLUMNS or not _batch_pava_matches_scipy():
+        # Scalar PAVA is faster on wide rows and keeps SciPy's rounding.
+        for row in rows:
+            fitted = isotonic_regression(cumproba[row]).x
+            np.clip(fitted, 0.0, 1.0, out=repaired[row])
+        return repaired
+
+    # Bound the size of each batched work array.
+    chunk_size = max(1, _REPAIR_CHUNK_ELEMENTS // n_cols)
+    for start in range(0, rows.size, chunk_size):
+        chunk = rows[start : start + chunk_size]
+        fitted = _batched_isotonic_regression(cumproba[chunk])
+        repaired[chunk] = np.clip(fitted, 0.0, 1.0)
     return repaired
+
+
+def _batched_isotonic_regression(values: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Apply Busing's pool-adjacent-violators algorithm across independent rows.
+
+    Pool forward before merging earlier blocks, as SciPy's scalar implementation
+    does. The addition order matters when block means are rounded.
+    """
+    n_rows, width = values.shape
+    means = np.empty_like(values)
+    weights = np.empty(values.shape, dtype=np.intp)
+    starts = np.empty(values.shape, dtype=np.intp)
+    means[:, 0] = values[:, 0]
+    weights[:, 0] = 1
+    starts[:, 0] = 0
+    last_block = np.zeros(n_rows, dtype=np.intp)
+    next_position = np.ones(n_rows, dtype=np.intp)
+
+    rows = np.flatnonzero(next_position < width)
+    while rows.size:
+        position = next_position[rows]
+        block = last_block[rows] + 1
+        mean = values[rows, position]
+        weight = np.ones(rows.size, dtype=np.intp)
+        start = position.copy()
+
+        violations = np.flatnonzero(means[rows, block - 1] >= mean)
+        if violations.size:
+            pooled_rows = rows[violations]
+            previous = block[violations] - 1
+            previous_weight = weights[pooled_rows, previous]
+            total = means[pooled_rows, previous] * previous_weight + mean[violations]
+            block[violations] = previous
+            start[violations] = starts[pooled_rows, previous]
+            weight[violations] += previous_weight
+            mean[violations] = total / weight[violations]
+
+            forward = np.arange(violations.size)
+            while forward.size:
+                forward = forward[position[violations[forward]] < width - 1]
+                destinations = violations[forward]
+                following = values[pooled_rows[forward], position[destinations] + 1]
+                merge = mean[destinations] >= following
+                forward = forward[merge]
+                destinations = destinations[merge]
+                position[destinations] += 1
+                weight[destinations] += 1
+                total[forward] += following[merge]
+                mean[destinations] = total[forward] / weight[destinations]
+
+            backward = np.arange(violations.size)
+            while backward.size:
+                backward = backward[block[violations[backward]] > 0]
+                destinations = violations[backward]
+                previous = block[destinations] - 1
+                previous_mean = means[pooled_rows[backward], previous]
+                merge = previous_mean >= mean[destinations]
+                backward = backward[merge]
+                destinations = destinations[merge]
+                previous = previous[merge]
+                previous_weight = weights[pooled_rows[backward], previous]
+                total[backward] += previous_mean[merge] * previous_weight
+                weight[destinations] += previous_weight
+                mean[destinations] = total[backward] / weight[destinations]
+                block[destinations] = previous
+                start[destinations] = starts[pooled_rows[backward], previous]
+
+        means[rows, block] = mean
+        weights[rows, block] = weight
+        starts[rows, block] = start
+        last_block[rows] = block
+        next_position[rows] = position + 1
+        rows = rows[next_position[rows] < width]
+
+    # Fill each column from the most recent block start in its row.
+    index = np.zeros(values.shape, dtype=np.intp)
+    rows, blocks = np.nonzero(np.arange(width) <= last_block[:, None])
+    index[rows, starts[rows, blocks]] = blocks
+    np.maximum.accumulate(index, axis=1, out=index)
+    return means[np.arange(n_rows)[:, None], index]
 
 
 def repair_cumproba(cumproba: ArrayLike) -> NDArray[np.float64]:
