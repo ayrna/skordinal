@@ -3,6 +3,7 @@
 import logging
 
 __all__ = [
+    "base",
     "datasets",
     "discriminant_analysis",
     "ensemble",
@@ -13,6 +14,7 @@ __all__ = [
     "preprocessing",
     "reduction",
     "svm",
+    "tree",
     "utils",
 ]
 __version__ = "0.2.0"

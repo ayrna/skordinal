@@ -120,6 +120,7 @@ sphinx_gallery_conf = {
         [
             "../examples/getting_started",
             "../examples/classifiers",
+            "../examples/tree",
             "../examples/metrics",
             "../examples/experiments",
         ]

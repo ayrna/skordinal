@@ -13,15 +13,15 @@ from skordinal.metrics import (
     geometric_mean_score,
     get_ordinal_scorer,
     get_ordinal_scorer_names,
-    gmsec,
+    gmsec_score,
     kendalls_tau,
     maximum_mean_absolute_error,
     mean_absolute_error,
-    mean_extreme_sensitivity,
+    mean_extreme_sensitivity_score,
     mean_zero_one_error,
-    minimum_sensitivity,
+    minimum_sensitivity_score,
     spearmans_rho,
-    weighted_kappa,
+    weighted_kappa_score,
 )
 
 _EXPECTED_SCORERS = [
@@ -32,12 +32,12 @@ _EXPECTED_SCORERS = [
     ("accuracy_off1_score", accuracy_off1_score, 1),
     ("accuracy_score", accuracy_score, 1),
     ("geometric_mean_score", geometric_mean_score, 1),
-    ("gmsec", gmsec, 1),
+    ("gmsec", gmsec_score, 1),
     ("kendalls_tau", kendalls_tau, 1),
-    ("mean_extreme_sensitivity", mean_extreme_sensitivity, 1),
-    ("minimum_sensitivity", minimum_sensitivity, 1),
+    ("mean_extreme_sensitivity", mean_extreme_sensitivity_score, 1),
+    ("minimum_sensitivity", minimum_sensitivity_score, 1),
     ("spearmans_rho", spearmans_rho, 1),
-    ("weighted_kappa", weighted_kappa, 1),
+    ("weighted_kappa", weighted_kappa_score, 1),
 ]
 
 _LOSS_METRIC_FNS = {

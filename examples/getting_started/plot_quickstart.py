@@ -90,11 +90,11 @@ plt.show()
 from skordinal.metrics import (
     average_mean_absolute_error,
     mean_absolute_error,
-    weighted_kappa,
+    weighted_kappa_score,
 )
 
 y_pred = search.predict(X_test)
 
 print(f"MAE:   {mean_absolute_error(y_test, y_pred):.3f}")
 print(f"AMAE:  {average_mean_absolute_error(y_test, y_pred):.3f}")
-print(f"Kappa: {weighted_kappa(y_test, y_pred):.3f}")
+print(f"Kappa: {weighted_kappa_score(y_test, y_pred):.3f}")
