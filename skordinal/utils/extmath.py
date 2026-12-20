@@ -53,7 +53,6 @@ def _check_cumproba(cumproba):
 
 
 _REPAIR_CHUNK_ELEMENTS = 2**18
-_REPAIR_MAX_BATCH_COLUMNS = 32
 
 
 @cache
@@ -106,11 +105,13 @@ def _exact_fma(a, b, c):
 def _isotonic_repair(cumproba, diffs):
     """Return ``cumproba`` with each decreasing row replaced by its isotonic regression.
 
-    ``diffs`` is ``np.diff(cumproba, axis=1)``. Rows of up to
-    ``_REPAIR_MAX_BATCH_COLUMNS`` columns go together through
-    ``_batched_isotonic_regression``, fusing the pooled sums that the installed
-    SciPy fuses, and the others through SciPy's ``isotonic_regression`` one at a
-    time, as do all of them if SciPy rounds in a way neither choice reproduces.
+    ``diffs`` is ``np.diff(cumproba, axis=1)``. The ``n_rows`` decreasing rows of
+    ``n_cols`` columns go together through ``_batched_isotonic_regression``, fusing
+    the pooled sums that the installed SciPy fuses, when that takes less time than
+    SciPy's ``isotonic_regression`` one row at a time. Timed, it takes about
+    ``n_cols * (20 / n_rows + 0.02)`` times as long. They also go one at a time if
+    SciPy rounds in a way neither choice reproduces. No value leaves ``[0, 1]``,
+    since a mean of values in ``[0, 1]`` rounds into it.
     """
     repaired = cumproba.copy()
 
@@ -119,23 +120,21 @@ def _isotonic_repair(cumproba, diffs):
     if not rows.size:
         return repaired
 
-    # Call SciPy row by row on wide rows or where its rounding differs
+    # Call SciPy row by row where pooling is slower or cannot round as SciPy
     n_cols = cumproba.shape[1]
     fused = None
-    if n_cols <= _REPAIR_MAX_BATCH_COLUMNS:
+    if n_cols * (20 / rows.size + 0.02) < 1:
         fused = _scipy_fused_sums()
     if fused is None:
         for row in rows:
-            fitted = isotonic_regression(cumproba[row]).x
-            np.clip(fitted, 0.0, 1.0, out=repaired[row])
+            repaired[row] = isotonic_regression(cumproba[row]).x
         return repaired
 
     # Pool the rows in chunks that keep the work arrays small
     chunk_size = max(1, _REPAIR_CHUNK_ELEMENTS // n_cols)
     for start in range(0, rows.size, chunk_size):
         chunk = rows[start : start + chunk_size]
-        fitted = _batched_isotonic_regression(cumproba[chunk], fused)
-        repaired[chunk] = np.clip(fitted, 0.0, 1.0)
+        repaired[chunk] = _batched_isotonic_regression(cumproba[chunk], fused)
     return repaired
 
 
