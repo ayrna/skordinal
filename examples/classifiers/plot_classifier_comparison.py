@@ -77,13 +77,13 @@ classifiers = {
 # held-out test set with linear weighted kappa (higher is better) and MAE
 # (lower is better).
 
-from skordinal.metrics import mean_absolute_error, weighted_kappa
+from skordinal.metrics import mean_absolute_error, weighted_kappa_score
 
 results = {}
 for name, clf in classifiers.items():
     clf.fit(X_train, y_train)
     y_pred = clf.predict(X_test)
-    kap = weighted_kappa(y_test, y_pred)
+    kap = weighted_kappa_score(y_test, y_pred)
     mae = mean_absolute_error(y_test, y_pred)
     results[name] = {"kappa": kap, "mae": mae}
     print(f"{name:30s}  kappa={kap:.3f}  MAE={mae:.3f}")

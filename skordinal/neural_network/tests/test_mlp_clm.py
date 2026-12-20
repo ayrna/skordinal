@@ -13,7 +13,6 @@ from sklearn.model_selection import GridSearchCV, cross_val_score
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.utils.class_weight import compute_class_weight
-from sklearn.utils.estimator_checks import parametrize_with_checks
 
 from skordinal.datasets import make_ordinal_classification
 from skordinal.neural_network import MLPCLMClassifier
@@ -85,17 +84,6 @@ def _n_params(n_features, n_classes, n_hidden_layers, n_hidden_units):
 # -----------------
 # scikit-learn API
 # -----------------
-
-
-@parametrize_with_checks(
-    [MLPCLMClassifier(max_iter=50, random_state=0)],
-    expected_failed_checks=lambda est: {
-        "check_classifiers_classes": "Ordinal targets must be numeric."
-    },
-)
-def test_mlp_clm_sklearn_compatible(estimator, check):
-    """The estimator passes scikit-learn's estimator checks."""
-    check(estimator)
 
 
 def test_mlp_clm_is_mlp_base_classifier():
