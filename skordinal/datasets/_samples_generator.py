@@ -70,60 +70,58 @@ def make_ordinal_classification(
 ):
     """Generate a synthetic ordinal classification dataset.
 
-    Uses a latent-variable data-generating process: a continuous latent score
-    is computed from a linear combination of ``n_informative`` features, scaled
-    to unit variance, perturbed with Gaussian noise, and then thresholded into
-    ``n_classes`` ordinal bins. Because the cut points are quantiles of the
-    latent score, the realised class frequencies follow ``weights`` (uniform by
-    default). The noise pushes samples across *adjacent* boundaries, so it
-    introduces ordinally-coherent label uncertainty rather than arbitrary
-    class flips.
+    The features are standard normal, and a random linear combination of the
+    first ``n_informative`` of them, scaled to unit variance and perturbed by
+    Gaussian noise, is a latent score that thresholds at its quantiles cut
+    into ``n_classes`` ordered classes. The class frequencies therefore follow
+    ``weights``, and the noise moves samples across nearby thresholds, so that
+    the labels it changes stay close in the order of the classes.
 
     Parameters
     ----------
     n_samples : int, default=100
-        Number of samples to generate.
+        The number of samples.
 
     n_features : int, default=10
-        Total number of features.
+        The total number of features. These comprise ``n_informative``
+        informative features and ``n_features - n_informative`` useless
+        features drawn at random.
 
     n_classes : int, default=5
-        Number of ordinal classes (bins). Must be at least 2.
+        The number of classes (or labels) of the classification problem.
 
     n_informative : int, default=5
-        Number of features that drive the latent score. The remaining
-        ``n_features - n_informative`` features are irrelevant noise. Must
-        satisfy ``n_informative <= n_features``.
+        The number of informative features. They are the first
+        ``n_informative`` columns of ``X``.
 
     noise : float, default=0.1
-        Standard deviation of the Gaussian noise added to the latent score.
-        The latent score is standardised to unit variance first, so ``noise``
-        is a dimensionless difficulty knob whose effect is consistent across
-        ``n_informative`` and ``n_classes``. ``0`` yields a noise-free
-        (deterministic) labelling.
+        Standard deviation of the Gaussian noise added to the latent score
+        after its scaling to unit variance. With ``0`` the latent score alone
+        sets the labels.
 
     weights : array-like of shape (n_classes,) or (n_classes - 1,), \
             default=None
-        Proportion of samples assigned to each class. If ``None``, classes are
-        balanced. If ``n_classes - 1`` values are given, the last proportion is
-        inferred as ``1 - sum(weights)``. Values must be finite,
-        non-negative, and sum to a positive value; they are normalised
-        to sum to one.
+        The proportions of samples assigned to each class. If None, then
+        classes are balanced. Note that if ``len(weights) == n_classes - 1``,
+        then the last class weight is automatically inferred. They must be
+        finite and non-negative, and are normalized to sum to one, so that
+        exactly ``n_samples`` samples are returned.
 
-    random_state : int, RandomState instance, or None, default=None
-        Seed or random number generator for reproducibility.
+    random_state : int, RandomState instance or None, default=None
+        Determines random number generation for dataset creation. Pass an int
+        for reproducible output across multiple function calls.
+        See :term:`Glossary <random_state>`.
 
     Returns
     -------
     X : ndarray of shape (n_samples, n_features)
-        Feature matrix, dtype ``float64``.
+        The generated samples.
 
     y : ndarray of shape (n_samples,)
-        Ordinal integer class labels in ``{0, 1, ..., n_classes-1}``,
-        dtype ``int32``. The realised label set may be incomplete: a
-        class bin can be empty when ``n_samples`` is small or
-        ``weights`` is skewed, and a zero-weight boundary class may
-        still receive the extreme sample.
+        The integer labels for class membership of each sample. They are 0 to
+        ``n_classes - 1`` in the order of the classes. A class may get no
+        sample when ``n_samples`` or its weight is small, though a first class
+        of weight zero still gets the sample of lowest score.
 
     Raises
     ------

@@ -32,30 +32,26 @@ def _class_imbalance_ratios(class_counts: dict[object, int]) -> list[float]:
 
 @validate_params({"y": ["array-like"]}, prefer_skip_nested_validation=True)
 def average_imbalance_ratio(y) -> float:
-    """Compute the Average Imbalance Ratio (AIR) from class labels.
+    """Compute the average imbalance ratio (AIR) from class labels.
 
-    For each class :math:`j`, its imbalance ratio is
-    ``(N - n_j) / ((K - 1) * n_j)``, where ``N`` is the number of target
-    values, ``n_j`` is the count for class ``j``, and ``K`` is the number of
-    classes. AIR is the mean of these per-class ratios, so a balanced dataset
-    has AIR equal to 1.
+    The imbalance ratio of class :math:`j` is :math:`(N - n_j) / ((K - 1) n_j)`,
+    where :math:`N` is the number of samples, :math:`n_j` that of class
+    :math:`j` and :math:`K` the number of classes. AIR is the mean of these
+    ratios over the classes, so a balanced dataset has AIR equal to 1.
 
-    The unnormalized per-class ratio was introduced for ordinal class
-    imbalance by Pérez-Ortiz et al. [1]_. The normalization by ``K - 1``,
-    which makes the ratio equal to 1 for a balanced dataset, follows the
-    later formulation in Vargas et al. [2]_.
+    The ratio without the factor :math:`K - 1` was introduced for ordinal class
+    imbalance by Pérez-Ortiz et al. [1]_. The factor, which makes the ratio of a
+    balanced dataset equal to 1, follows Vargas et al. [2]_.
 
     Parameters
     ----------
     y : array-like of shape (n_samples,)
-        Class labels. ``y`` can be taken from a dataset returned by
-        :func:`~skordinal.datasets.load_dataset` or supplied directly from
-        any other source.
+        Array of original class labels per sample.
 
     Returns
     -------
     air : float
-        Mean of the per-class imbalance ratios.
+        Mean of the imbalance ratios of the classes.
 
     Raises
     ------
@@ -78,9 +74,9 @@ def average_imbalance_ratio(y) -> float:
 
     Examples
     --------
-    >>> from skordinal.datasets import average_imbalance_ratio, load_dataset
-    >>> dataset = load_dataset("balance_scale")
-    >>> air = average_imbalance_ratio(dataset.target)
+    >>> from skordinal.datasets import average_imbalance_ratio
+    >>> average_imbalance_ratio([0, 0, 0, 1, 1, 2])
+    1.3333333333333333
     """
     class_counts = _class_counts(y)
     class_irs = _class_imbalance_ratios(class_counts)
@@ -89,27 +85,23 @@ def average_imbalance_ratio(y) -> float:
 
 @validate_params({"y": ["array-like"]}, prefer_skip_nested_validation=True)
 def maximum_imbalance_ratio(y) -> float:
-    """Compute the Maximum Imbalance Ratio (MIR) from class labels.
+    """Compute the maximum imbalance ratio (MIR) from class labels.
 
-    MIR is the number of samples in the majority class divided by the number
-    of samples in the minority class. A perfectly balanced dataset has MIR
-    equal to 1.
+    MIR is the number of samples of the majority class divided by that of the
+    minority class, so a balanced dataset has MIR equal to 1.
 
-    The majority-to-minority count ratio is a standard class-imbalance measure.
-    It has been used in the context of multi-class problems, where
-    Ortigosa-Hernández et al. [1]_ discuss its use and limitations.
+    The ratio is a standard measure of class imbalance, whose use and limits
+    in multi-class problems Ortigosa-Hernández et al. [1]_ discuss.
 
     Parameters
     ----------
     y : array-like of shape (n_samples,)
-        Class labels. ``y`` can be taken from a dataset returned by
-        :func:`~skordinal.datasets.load_dataset` or supplied directly from
-        any other source.
+        Array of original class labels per sample.
 
     Returns
     -------
     mir : float
-        Ratio of the majority-class count to the minority-class count.
+        Number of samples of the majority class over that of the minority one.
 
     Raises
     ------
@@ -126,9 +118,9 @@ def maximum_imbalance_ratio(y) -> float:
 
     Examples
     --------
-    >>> from skordinal.datasets import maximum_imbalance_ratio, load_dataset
-    >>> dataset = load_dataset("balance_scale")
-    >>> mir = maximum_imbalance_ratio(dataset.target)
+    >>> from skordinal.datasets import maximum_imbalance_ratio
+    >>> maximum_imbalance_ratio([0, 0, 0, 1, 1, 2])
+    3.0
     """
     class_counts = _class_counts(y)
     return max(class_counts.values()) / min(class_counts.values())
