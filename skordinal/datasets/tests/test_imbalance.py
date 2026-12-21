@@ -70,10 +70,15 @@ def test_target_parameter_is_validated():
             id="mixed-types",
         ),
         pytest.param([0, None, 1], "comparable class labels", id="none"),
+        pytest.param(
+            np.array([frozenset({1}), frozenset({2}), frozenset({1})], dtype=object),
+            "total order",
+            id="partial-order",
+        ),
     ],
 )
 @pytest.mark.parametrize("fn", IMBALANCE_RATIOS)
 def test_imbalance_ratio_invalid_labels(fn, y, match):
-    """Labels that cannot be compared or are missing raise ValueError."""
+    """Labels that are missing, cannot be compared or lack a total order raise."""
     with pytest.raises(ValueError, match=match):
         fn(y)
