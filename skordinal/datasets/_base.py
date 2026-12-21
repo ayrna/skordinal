@@ -161,7 +161,8 @@ def _resolve_csv_path(name, data_home=None):
         if not direct.is_file() and nested.is_file():
             return nested, None
         return direct, None
-    if Path(name_str).is_file():
+    # Fall back to the bundled datasets only for a name without a folder
+    if Path(name_str).is_file() or os.path.dirname(name_str):
         return Path(name_str), None
     return _bundled_csv_path(name_str.removesuffix(".csv")), DATA_MODULE
 
@@ -481,7 +482,8 @@ def load_dataset(name, *, data_home=None, return_X_y=False, as_frame=False):
        falling back to the nested ``<data_home>/<name>/<name>.csv`` layout
        a TOC-UCO cache root publishes.
     2. Otherwise, if ``name`` is an existing file path, open it directly.
-    3. Otherwise, resolve against the bundled data directory.
+    3. Otherwise, if ``name`` has no folder, resolve against the bundled data
+       directory.
 
     Three CSV header styles are accepted automatically:
 

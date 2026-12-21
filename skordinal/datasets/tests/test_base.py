@@ -378,6 +378,16 @@ def test_load_dataset_name_outside_data_home(tmp_path, name):
         load_dataset(name, data_home=data_home)
 
 
+@pytest.mark.parametrize("name", ["{}/era", "./era"])
+def test_load_dataset_path_not_bundled(tmp_path, monkeypatch, name):
+    """A name with a folder never falls back to the bundled dataset of its stem."""
+    _write_csv(tmp_path, "era")
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(FileNotFoundError, match="Dataset file not found"):
+        load_dataset(name.format(tmp_path))
+
+
 def test_load_dataset_missing_file_raises(tmp_path):
     """``load_dataset`` raises ``FileNotFoundError`` if absent."""
     missing = tmp_path / "no_such_file.csv"
