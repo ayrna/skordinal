@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import errno
 import json
 import os
 import shutil
@@ -144,6 +145,9 @@ def _resolve_csv_path(name, data_home=None):
     """Resolve a dataset name or path to its CSV file path."""
     name_str = str(name)
     if data_home is not None:
+        # Refuse an empty path as get_data_home does, which pathlib reads as the cwd
+        if not os.fspath(data_home):
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), "")
         fname = name_str if name_str.endswith(".csv") else f"{name_str}.csv"
         direct = Path(data_home) / fname
         # Fall back to the nested per-dataset layout the TOC-UCO cache
@@ -364,6 +368,9 @@ def get_data_home(data_home=None) -> str:
     if data_home is None:
         # Empty SKORDINAL_DATA would otherwise resolve to the cwd
         data_home = os.environ.get("SKORDINAL_DATA") or (Path.home() / "skordinal_data")
+    elif not os.fspath(data_home):
+        # Refuse an empty path as scikit-learn does, which pathlib reads as the cwd
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), "")
     data_home = Path(data_home).expanduser()
     data_home.mkdir(parents=True, exist_ok=True)
     return str(data_home)

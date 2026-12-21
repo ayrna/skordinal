@@ -116,6 +116,27 @@ def test_get_data_home_empty_env_var_treated_as_unset(tmp_path, monkeypatch):
     assert Path(result) != Path.cwd()
 
 
+@pytest.mark.parametrize(
+    "func",
+    [
+        pytest.param(get_data_home, id="get_data_home"),
+        pytest.param(clear_data_home, id="clear_data_home"),
+        pytest.param(functools.partial(load_dataset, "ds"), id="load_dataset"),
+        pytest.param(functools.partial(load_partitions, "ds"), id="load_partitions"),
+    ],
+)
+def test_data_home_empty_raises(tmp_path, monkeypatch, func):
+    """An empty data_home raises as in scikit-learn and leaves the cwd untouched."""
+    # Work in a folder holding the dataset that an empty data_home would name
+    monkeypatch.chdir(tmp_path)
+    path = _write_csv(tmp_path, "ds")
+
+    with pytest.raises(FileNotFoundError, match="No such file or directory: ''"):
+        func(data_home="")
+
+    assert path.is_file()
+
+
 def test_load_dataset_named_csv_bunch_contract(named_csv):
     """Named-header CSV yields a Bunch with correct shape, names, dtype."""
     bunch = load_dataset(named_csv)
