@@ -84,7 +84,7 @@ def average_imbalance_ratio(y) -> float:
     >>> air = average_imbalance_ratio(dataset.target)
     """
     counts = _class_counts(y)
-    ratios = (counts.sum() - counts) / ((counts.size - 1) * counts)
+    ratios = (counts.sum() - counts) / (float(counts.size - 1) * counts)
     return math.fsum(ratios) / ratios.size
 
 
