@@ -149,6 +149,11 @@ def _resolve_csv_path(name, data_home=None):
         if not os.fspath(data_home):
             raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), "")
         fname = name_str if name_str.endswith(".csv") else f"{name_str}.csv"
+        # Refuse an absolute name or a parent folder in the flat or nested path
+        if Path(name_str).anchor or ".." in (*Path(name_str).parts, Path(fname).stem):
+            raise ValueError(
+                f"'name' must be relative to data_home and inside it; got {name_str!r}."
+            )
         direct = Path(data_home) / fname
         # Fall back to the nested per-dataset layout the TOC-UCO cache
         # publishes, so its root works directly as a data_home
@@ -544,8 +549,9 @@ def load_dataset(name, *, data_home=None, return_X_y=False, as_frame=False):
     FileNotFoundError
         When the resolved path does not exist.
     ValueError
-        When the CSV is empty, or when the target column does not hold
-        integer class labels.
+        When ``data_home`` is given and ``name`` is an absolute path or leaves
+        it through ``..``, when the CSV is empty, or when the target column
+        does not hold integer class labels.
 
     Examples
     --------
@@ -676,7 +682,8 @@ def load_partitions(
         target column does not hold integer class labels. Stratification
         failures surface here too: a class with a single member, a split
         smaller than the class count, or a ``test_size`` that leaves the
-        train split empty.
+        train split empty. A ``name`` that is an absolute path or leaves
+        ``data_home`` through ``..`` raises it too.
     TypeError
         When ``resamples`` is a bool, or a list of resample ids holds a
         non-integer.

@@ -350,6 +350,34 @@ def test_load_dataset_data_home(tmp_path, name):
     assert bunch.data.shape == (_N_SAMPLES, _N_FEATURES)
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param(None, id="absolute"),
+        pytest.param("../ds_out", id="parent"),
+        pytest.param("..", id="parent-name"),
+        pytest.param(
+            "...csv",
+            id="parent-stem",
+            marks=pytest.mark.skipif(
+                Path("...csv").stem != "..", reason="nested folder stays inside"
+            ),
+        ),
+    ],
+)
+def test_load_dataset_name_outside_data_home(tmp_path, name):
+    """A name that leaves data_home raises ValueError instead of reading outside."""
+    # Write the files that each name would reach outside data_home
+    path = _write_csv(tmp_path, "ds_out")
+    _write_csv(tmp_path, "..")
+    data_home = tmp_path / "home"
+    data_home.mkdir()
+    name = path if name is None else name
+
+    with pytest.raises(ValueError, match="'name' must be relative to data_home"):
+        load_dataset(name, data_home=data_home)
+
+
 def test_load_dataset_missing_file_raises(tmp_path):
     """``load_dataset`` raises ``FileNotFoundError`` if absent."""
     missing = tmp_path / "no_such_file.csv"
