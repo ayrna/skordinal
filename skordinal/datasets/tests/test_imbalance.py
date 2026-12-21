@@ -1,6 +1,7 @@
 """Tests for target-based dataset imbalance metrics."""
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from skordinal.datasets import (
@@ -8,6 +9,8 @@ from skordinal.datasets import (
     load_dataset,
     maximum_imbalance_ratio,
 )
+
+IMBALANCE_RATIOS = [average_imbalance_ratio, maximum_imbalance_ratio]
 
 
 def test_imbalance_metrics_from_target_counts():
@@ -57,3 +60,35 @@ def test_target_parameter_is_validated():
     """Public functions reject values that are not array-like targets."""
     with pytest.raises(ValueError, match="array-like"):
         average_imbalance_ratio(None)
+
+
+@pytest.mark.parametrize(
+    "y, match",
+    [
+        pytest.param(np.array(0), "one-dimensional", id="zero-dimensional"),
+        pytest.param({0, 1}, "one-dimensional", id="set"),
+        pytest.param({0: 1, 1: 2}, "one-dimensional", id="dict"),
+        pytest.param([], "at least two distinct classes", id="empty"),
+    ],
+)
+@pytest.mark.parametrize("fn", IMBALANCE_RATIOS)
+def test_imbalance_ratio_invalid_target(fn, y, match):
+    """A target without two classes or with a wrong shape raises ValueError."""
+    with pytest.raises(ValueError, match=match):
+        fn(y)
+
+
+@pytest.mark.parametrize(
+    "y",
+    [
+        pytest.param(np.array([0, "a", 0], dtype=object), id="mixed-types"),
+        pytest.param([0, None, 1], id="none"),
+        pytest.param(pd.Series(["a", "b", pd.NA], dtype="string"), id="pandas-na"),
+        pytest.param([0, 1, pd.NA], id="pandas-na-list"),
+    ],
+)
+@pytest.mark.parametrize("fn", IMBALANCE_RATIOS)
+def test_imbalance_ratio_unorderable_or_missing_labels(fn, y):
+    """Labels that cannot be compared or are missing raise ValueError."""
+    with pytest.raises(ValueError, match="comparable class labels"):
+        fn(y)
