@@ -98,6 +98,17 @@ def test_get_data_home_resolution(
     assert isinstance(result, str)
 
 
+def test_get_data_home_tilde_without_user(tmp_path, monkeypatch):
+    """A leading ~ that names no user is kept, as in scikit-learn."""
+    # Keep Windows from guessing the home folder of a user it does not look up
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "profile"))
+    monkeypatch.setenv("USERNAME", "skordinal")
+    monkeypatch.chdir(tmp_path)
+
+    assert get_data_home("~$skordinal") == "~$skordinal"
+    assert (tmp_path / "~$skordinal").is_dir()
+
+
 def test_clear_data_home_removes_directory(tmp_path):
     """``clear_data_home`` deletes the cache directory."""
     target = tmp_path / "cache"

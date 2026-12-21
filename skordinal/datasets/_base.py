@@ -377,7 +377,7 @@ def get_data_home(data_home=None) -> str:
     elif not os.fspath(data_home):
         # Refuse an empty path as scikit-learn does, which pathlib reads as the cwd
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), "")
-    data_home = Path(data_home).expanduser()
+    data_home = Path(os.path.expanduser(data_home))
     data_home.mkdir(parents=True, exist_ok=True)
     return str(data_home)
 
