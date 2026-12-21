@@ -13,21 +13,17 @@ def _class_counts(y):
     """Return the number of samples of each class of a one-dimensional target.
     Raise a ValueError unless it holds at least two classes.
     """
+    y = check_array(y, ensure_2d=False, dtype=None, input_name="y")
+    if y.ndim != 1:
+        raise ValueError(f"y must be one-dimensional; got shape {y.shape}.")
     try:
-        y = check_array(
-            y, ensure_2d=False, dtype=None, ensure_min_samples=0, input_name="y"
-        )
-        if y.ndim != 1:
-            raise ValueError(f"y must be one-dimensional; got shape {y.shape}.")
-        classes, counts = np.unique(y, return_counts=True)
+        _, counts = np.unique(y, return_counts=True)
     except TypeError as exc:
         raise ValueError(
             f"y must hold comparable class labels without missing values; got {exc}."
         ) from exc
     if counts.size < 2:
-        raise ValueError(
-            f"y must contain at least two distinct classes; got {classes.tolist()}."
-        )
+        raise ValueError("y must contain at least two distinct classes.")
     return counts
 
 
