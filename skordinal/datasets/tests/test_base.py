@@ -406,6 +406,15 @@ def test_load_dataset_missing_file_raises(tmp_path):
         load_dataset(missing)
 
 
+@pytest.mark.parametrize("load", [load_dataset, load_partitions])
+def test_load_folder_in_place_of_file(tmp_path, load):
+    """A folder named like the CSV file raises FileNotFoundError."""
+    (tmp_path / "ds_dir.csv").mkdir()
+
+    with pytest.raises(FileNotFoundError, match="Dataset file not found"):
+        load("ds_dir", data_home=tmp_path)
+
+
 def test_load_dataset_empty_csv_raises(tmp_path):
     """An empty CSV file raises ``ValueError`` matching ``'empty'``."""
     path = tmp_path / "empty.csv"

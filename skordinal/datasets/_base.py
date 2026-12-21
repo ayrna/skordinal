@@ -407,7 +407,7 @@ def _bunch_from_csv(
     path, data_module, *, caller_name, feature_names=None, return_X_y, as_frame
 ):
     """Build the loader return value from a resolved CSV path."""
-    if not path.exists():
+    if not path.is_file():
         raise FileNotFoundError(f"Dataset file not found: {path}")
     data, target, csv_feature_names, header_class_names = _read_csv_any(path)
     # A caller-supplied list overrides the generated x0..xd-1 names, since
@@ -549,7 +549,7 @@ def load_dataset(name, *, data_home=None, return_X_y=False, as_frame=False):
     Raises
     ------
     FileNotFoundError
-        When the resolved path does not exist.
+        When no file exists at the resolved path.
     ValueError
         When ``data_home`` is given and ``name`` is an absolute path or leaves
         it through ``..``, when the CSV is empty, or when the target column
@@ -709,7 +709,7 @@ def load_partitions(
     ...     print(bunch.resample_id, bunch.data_train.shape[0])
     """
     csv_path, _ = _resolve_csv_path(name, data_home)
-    if not csv_path.exists():
+    if not csv_path.is_file():
         raise FileNotFoundError(f"Dataset file not found: {csv_path}")
 
     if isinstance(resamples, bool):
