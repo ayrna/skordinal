@@ -13,6 +13,7 @@ from skordinal.utils import extmath
 from skordinal.utils.extmath import (
     _batched_isotonic_regression,
     _exact_fma,
+    _floor_gaps,
     _losses_to_proba,
     _params_to_thresholds,
     _thresholds_grad,
@@ -41,6 +42,20 @@ def test_params_to_thresholds_always_ordered():
     params = np.random.RandomState(0).standard_normal(6)
 
     assert np.all(np.diff(_params_to_thresholds(params)) >= 0.0)
+
+
+@pytest.mark.parametrize(
+    "thresholds, expected",
+    [
+        pytest.param([-1.0, 0.0, 2.0], [-1.0, 0.0, 2.0], id="wide"),
+        pytest.param([0.5], [0.5], id="one"),
+        pytest.param([0.0, 0.0, 1.0], [0.0, 1e-4, 1.0001], id="tied"),
+        pytest.param([1.0, 0.5, 2.0], [1.0, 1.0001, 2.5001], id="decreasing"),
+    ],
+)
+def test_floor_gaps_known_values(thresholds, expected):
+    """Gaps below 1e-4 rise to 1e-4 and shift every threshold above them."""
+    assert_allclose(_floor_gaps(np.array(thresholds)), expected)
 
 
 @pytest.mark.parametrize(

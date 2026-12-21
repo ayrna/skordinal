@@ -22,6 +22,15 @@ def _params_to_thresholds(params):
     return np.cumsum(squares)
 
 
+def _floor_gaps(thresholds):
+    """Raise every gap between consecutive thresholds below 1e-4 to 1e-4.
+    It also separates tied thresholds, whose parameter in ``_params_to_thresholds``
+    would have no gradient and keep them tied.
+    """
+    gaps = np.maximum(np.diff(thresholds), 1e-4)
+    return thresholds[0] + np.concatenate([[0.0], np.cumsum(gaps)])
+
+
 def _thresholds_to_params(thresholds):
     """Invert ``_params_to_thresholds``, flooring the gaps of ``thresholds`` at zero."""
     params = np.empty_like(thresholds)
