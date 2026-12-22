@@ -17,7 +17,7 @@ __all__ = [
     "tree",
     "utils",
 ]
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 # Library convention: emit records, never configure handlers for the app
 _logger = logging.getLogger("skordinal")
