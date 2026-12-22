@@ -57,7 +57,7 @@ y_pred_ord = ordinal.predict(X_test)
 
 import numpy as np
 
-from skordinal.metrics import accuracy_score, mean_absolute_error, weighted_kappa
+from skordinal.metrics import accuracy_score, mean_absolute_error, weighted_kappa_score
 
 print(
     f"{'':8s}  {'accuracy':>8s}  {'MAE':>6s}  {'kappa':>6s}  {'two-step errors':>15s}"
@@ -67,7 +67,7 @@ for name, y_pred in [("Nominal", y_pred_nom), ("Ordinal", y_pred_ord)]:
     print(
         f"{name:8s}  {accuracy_score(y_test, y_pred):8.3f}  "
         f"{mean_absolute_error(y_test, y_pred):6.3f}  "
-        f"{weighted_kappa(y_test, y_pred):6.3f}  {far:15d}"
+        f"{weighted_kappa_score(y_test, y_pred):6.3f}  {far:15d}"
     )
 
 # %%

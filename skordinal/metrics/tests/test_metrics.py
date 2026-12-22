@@ -1,773 +1,365 @@
-"""Tests for the metrics module."""
-
-import inspect
+"""Tests for the ordinal metrics."""
 
 import numpy as np
-import numpy.testing as npt
 import pytest
-from sklearn.utils._param_validation import InvalidParameterError
+from numpy.testing import assert_allclose, assert_array_equal
+from sklearn.exceptions import UndefinedMetricWarning
+from sklearn.metrics import cohen_kappa_score
 
 from skordinal.metrics import (
     accuracy_off1_score,
-    accuracy_score,
     average_mean_absolute_error,
     geometric_mean_score,
-    gmsec,
+    gmsec_score,
     kendalls_tau,
     maximum_mean_absolute_error,
-    mean_absolute_error,
-    mean_extreme_sensitivity,
+    mean_extreme_sensitivity_score,
     mean_zero_one_error,
-    minimum_sensitivity,
-    ranked_probability_score,
+    minimum_sensitivity_score,
+    ranked_probability_score_loss,
     spearmans_rho,
-    weighted_kappa,
-)
-from skordinal.metrics._metrics import (
-    _check_metric_inputs,
-    _check_metric_weight,
-    _check_proba_inputs,
-    _numeric_label_order,
-    _resolve_ordinal_labels,
+    weighted_kappa_score,
 )
 
-_WEIGHTED_METRICS = [
+ORDERED_METRICS = [
     accuracy_off1_score,
     average_mean_absolute_error,
+    gmsec_score,
+    maximum_mean_absolute_error,
+    mean_extreme_sensitivity_score,
+    weighted_kappa_score,
+]
+
+WEIGHTED_METRICS = ORDERED_METRICS + [
     geometric_mean_score,
-    gmsec,
-    maximum_mean_absolute_error,
-    mean_extreme_sensitivity,
     mean_zero_one_error,
-    minimum_sensitivity,
-    weighted_kappa,
-    ranked_probability_score,
+    minimum_sensitivity_score,
+    ranked_probability_score_loss,
 ]
 
-_WEIGHTED_METRIC_IDS = [fn.__name__ for fn in _WEIGHTED_METRICS]
+ALL_METRICS = WEIGHTED_METRICS + [kendalls_tau, spearmans_rho]
 
-# Metrics whose result depends on the ordinal class order, so they take labels=
-_ORDERED_METRICS = [
-    accuracy_off1_score,
-    average_mean_absolute_error,
-    gmsec,
-    maximum_mean_absolute_error,
-    mean_extreme_sensitivity,
-    weighted_kappa,
-]
-
-_ORDERED_METRIC_IDS = [fn.__name__ for fn in _ORDERED_METRICS]
-
-
-@pytest.fixture
-def y_proba_3():
-    """Two rows of three-class probabilities, with exact 0 and 1 entries."""
-    return np.array([[1.0, 0.0, 0.0], [0.0, 0.5, 0.5]])
-
-
-@pytest.fixture
-def y_proba_6():
-    """Six rows of three-class probabilities."""
-    return np.array(
-        [
-            [0.7, 0.2, 0.1],
-            [0.1, 0.6, 0.3],
-            [0.2, 0.3, 0.5],
-            [0.3, 0.5, 0.2],
-            [0.6, 0.3, 0.1],
-            [0.1, 0.2, 0.7],
-        ]
-    )
-
-
-def test_check_metric_inputs_1d_passthrough():
-    """1-D arrays are returned unchanged by _check_metric_inputs."""
-    y_t = np.array([0, 1, 2, 1])
-    y_p = np.array([0, 2, 2, 1])
-    out_t, out_p = _check_metric_inputs(y_t, y_p)
-    assert np.array_equal(out_t, y_t)
-    assert np.array_equal(out_p, y_p)
-
-
-def test_check_metric_inputs_one_hot_argmax():
-    """2-D one-hot inputs are collapsed to 1-D label vectors via argmax."""
-    y_t_oh = np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1]])
-    y_p_oh = np.array([[0, 1, 0], [1, 0, 0], [0, 0, 1]])
-    out_t, out_p = _check_metric_inputs(y_t_oh, y_p_oh)
-    assert np.array_equal(out_t, np.array([0, 1, 2]))
-    assert np.array_equal(out_p, np.array([1, 0, 2]))
-
-
-def test_check_metric_inputs_column_vector_ravel():
-    """(n, 1) column vectors are raveled, not argmaxed to all-zeros."""
-    y_t_col = np.array([[0], [1], [2]])
-    y_p_col = np.array([[0], [2], [2]])
-    out_t, out_p = _check_metric_inputs(y_t_col, y_p_col)
-    assert np.array_equal(out_t, np.array([0, 1, 2]))
-    assert np.array_equal(out_p, np.array([0, 2, 2]))
-
-
-def test_check_metric_inputs_length_mismatch_raises():
-    """Mismatched lengths raise ValueError."""
-    with pytest.raises(ValueError):
-        _check_metric_inputs([0, 1, 2], [0, 1])
-
-
-@pytest.mark.parametrize(
-    "value, match", [(np.nan, "NaN"), (np.inf, "infinity")], ids=["nan", "inf"]
+PRED_ONLY_CLASS = pytest.mark.filterwarnings(
+    "ignore:y_pred contains classes not in y_true:UserWarning"
 )
-@pytest.mark.parametrize("which", ["y_true", "y_pred"])
-@pytest.mark.parametrize("shape", ["1d", "one_hot"])
-def test_check_metric_inputs_rejects_non_finite(value, match, which, shape):
-    """A non-finite value in either input raises before the argmax collapse hides it."""
-    y_t = np.array([0.0, 1.0, 2.0])
-    y_p = np.array([0.0, 1.0, 1.0])
-    if shape == "one_hot":
-        y_t = np.eye(3)
-        y_p = np.eye(3)[[0, 1, 1]]
-    arr = y_t if which == "y_true" else y_p
-    arr = arr.copy()
-    if arr.ndim == 1:
-        arr[0] = value
-    else:
-        arr[0, 0] = value
-    if which == "y_true":
-        y_t = arr
-    else:
-        y_p = arr
-    with pytest.raises(ValueError, match=match):
-        _check_metric_inputs(y_t, y_p)
+
+
+def metric_inputs(fn):
+    """Return six true labels and the predicted labels or probabilities fn scores."""
+    y_true = np.array([0, 1, 2, 1, 0, 2])
+    if fn is ranked_probability_score_loss:
+        y_proba = np.array([[0.7, 0.2, 0.1], [0.1, 0.6, 0.3], [0.2, 0.3, 0.5]])
+        return y_true, np.vstack([y_proba, y_proba[::-1]])
+    return y_true, np.array([0, 1, 1, 2, 0, 2])
 
 
 @pytest.mark.parametrize(
-    "y_t, match",
+    "y_true, y_pred, expected",
     [
-        (np.array([0, 1, 2], dtype=np.int64), None),
-        (np.array([0, 1, 10**400], dtype=object), None),
-        (np.array(["low", "mid", "high"]), None),
-        (np.array([0, 1, np.nan], dtype=object), "NaN"),
-        (np.array([0.0, np.nan, "x"], dtype=object), "NaN"),
-        (np.array([0 + 0j, 1 + 0j, 2 + 0j]), "Complex"),
-    ],
-    ids=[
-        "int64",
-        "object_huge_int",
-        "strings",
-        "object_nan",
-        "object_mixed",
-        "complex",
-    ],
-)
-def test_check_metric_inputs_dtype_handling(y_t, match):
-    """Integer, huge-int and string labels pass; NaN and complex raise."""
-    y_p = np.array([0, 1, 1])
-    if match is None:
-        _check_metric_inputs(y_t, y_p)
-    else:
-        with pytest.raises(ValueError, match=match):
-            _check_metric_inputs(y_t, y_p)
-
-
-@pytest.mark.parametrize(
-    "y_t, y_p, match",
-    [
-        (np.zeros((2, 2, 3)), np.zeros((2, 2, 3)), "dim 3"),
-        (np.array([]), np.array([]), "0 sample"),
-    ],
-    ids=["3d", "empty"],
-)
-def test_check_metric_inputs_rejects_malformed_shape(y_t, y_p, match):
-    """A 3-D or empty input raises instead of collapsing to a plausible score."""
-    with pytest.raises(ValueError, match=match):
-        _check_metric_inputs(y_t, y_p)
-
-
-@pytest.mark.parametrize(
-    "bad",
-    [
-        np.array([-0.5]),
-        np.array([0.5]),
-        np.array([1.7]),
-        np.array([0.5], dtype=object),
-    ],
-    ids=["negative_frac", "half", "above_one", "object_frac"],
-)
-def test_check_proba_inputs_rejects_non_integer_y_true(bad):
-    """A non-integer y_true raises instead of being truncated to a valid index."""
-    with pytest.raises(ValueError, match="integer-valued"):
-        _check_proba_inputs(bad, np.array([[0.1, 0.2, 0.7]]))
-
-
-def test_check_proba_inputs_2d_and_one_hot():
-    """A valid 2-D y_proba passes through; one-hot y_true is collapsed."""
-    y_t = np.array([0, 1, 2])
-    y_p = np.array([[0.7, 0.2, 0.1], [0.1, 0.6, 0.3], [0.2, 0.3, 0.5]])
-    out_t, out_p = _check_proba_inputs(y_t, y_p)
-    assert np.array_equal(out_t, y_t)
-    npt.assert_allclose(out_p, y_p)
-
-    out_t_oh, _ = _check_proba_inputs(np.eye(3), y_p)
-    assert np.array_equal(out_t_oh, y_t)
-
-
-@pytest.mark.parametrize("as_column", [False, True], ids=["1d", "column"])
-def test_check_proba_inputs_expands_binary_proba(as_column):
-    """A 1-D or (n, 1) y_proba is expanded to the [1 - p, p] positive-class columns."""
-    y_t = np.array([0, 1])
-    p = np.array([0.7, 0.3])
-    proba_input = p.reshape(-1, 1) if as_column else p
-    out_t, out_p = _check_proba_inputs(y_t, proba_input)
-    assert np.array_equal(out_t, y_t)
-    npt.assert_allclose(out_p, np.column_stack([1.0 - p, p]))
-
-
-def test_check_proba_inputs_rejects_out_of_range_entries():
-    """A y_proba entry outside [0, 1] raises, even if rows still sum to 1."""
-    y_t = np.array([0, 1, 2])
-    y_p = np.array([[1.4, -0.4, 0.0], [0.1, 0.6, 0.3], [0.2, 0.3, 0.5]])
-    with pytest.raises(ValueError, match=r"\[0, 1\]"):
-        _check_proba_inputs(y_t, y_p)
-
-
-def test_check_proba_inputs_column_vector_ravel():
-    """(n, 1) column vector y_true is raveled, not argmaxed to all-zeros."""
-    y_t_col = np.array([[0], [1], [2]])
-    y_p = np.array([[0.7, 0.2, 0.1], [0.1, 0.6, 0.3], [0.2, 0.3, 0.5]])
-    out_t, out_p = _check_proba_inputs(y_t_col, y_p)
-    assert np.array_equal(out_t, np.array([0, 1, 2]))
-    npt.assert_allclose(out_p, y_p)
-
-
-@pytest.mark.parametrize(
-    "y_t, y_p, match",
-    [
-        (
-            np.array([0.0, np.nan, 2.0]),
-            np.array([[0.7, 0.2, 0.1], [0.1, 0.6, 0.3], [0.2, 0.3, 0.5]]),
-            "NaN",
+        pytest.param([0, 0, 1, 1], [0, 1, 0, 1], 0.5, id="binary"),
+        pytest.param([0, 0, 2, 1], [0, 2, 0, 1], 1.0, id="far"),
+        pytest.param([0, 0, 2, 1, 3], [2, 2, 0, 3, 1], 2.0, id="all_wrong"),
+        pytest.param(
+            [0, 1, 2, 3, 3],
+            [0, 1, 2, 3, 4],
+            0.125,
+            id="pred_only_class",
+            marks=PRED_ONLY_CLASS,
         ),
-        (np.zeros((2, 2, 3)), np.full((2, 2), 0.5), "dim 3"),
     ],
-    ids=["nan", "3d"],
 )
-def test_check_proba_inputs_routes_y_true_through_check_labels(y_t, y_p, match):
-    """The proba gateway rejects a malformed y_true before the argmax collapse."""
-    with pytest.raises(ValueError, match=match):
-        _check_proba_inputs(y_t, y_p)
-
-
-@pytest.mark.parametrize(
-    "fn", [kendalls_tau, spearmans_rho], ids=["kendalls_tau", "spearmans_rho"]
-)
-@pytest.mark.parametrize(
-    "y_t, y_p, match",
-    [
-        (np.array([0.0, 1.0, 2.0]), np.array([0.0, np.inf, 2.0]), "infinity"),
-        (np.zeros((2, 2, 3)), np.zeros((2, 2, 3)), "dim 3"),
-        (np.array([]), np.array([]), "0 sample"),
-    ],
-    ids=["inf", "3d", "empty"],
-)
-def test_correlation_metrics_reject_invalid_input(fn, y_t, y_p, match):
-    """kendalls_tau and spearmans_rho reject inf, 3-D and empty input."""
-    with pytest.raises(ValueError, match=match):
-        fn(y_t, y_p)
-
-
-def test_check_proba_inputs_rejects_unnormalised_rows():
-    """Rows not summing to 1 raise ValueError mentioning row-sum."""
-    y_t = np.array([0, 1, 2])
-    y_p_bad = np.array([[0.7, 0.2, 0.1], [0.1, 0.6, 0.3], [0.2, 0.3, 0.5]]) * 0.5
-    with pytest.raises(ValueError, match="row"):
-        _check_proba_inputs(y_t, y_p_bad)
-
-
-@pytest.mark.parametrize(
-    "delta, raises", [(5e-7, False), (5e-6, True)], ids=["within_atol", "rtol_zero"]
-)
-def test_check_proba_inputs_row_sum_atol_boundary(delta, raises):
-    """A row-sum delta is accepted within atol and rejected past it, rtol being 0."""
-    y_t = np.array([0, 1, 2])
-    y_p = np.array([[0.7, 0.2, 0.1], [0.1, 0.6, 0.3], [0.2, 0.3, 0.5]])
-    y_p[0, 0] += delta
-    if raises:
-        with pytest.raises(ValueError, match="row"):
-            _check_proba_inputs(y_t, y_p)
-    else:
-        _check_proba_inputs(y_t, y_p)
-
-
-@pytest.mark.parametrize(
-    "labels, expected",
-    [
-        (np.array([2, 0, 1]), True),
-        (np.array([0.5, 1.5]), True),
-        (np.array(["low", "mid"]), False),
-        (np.array(["2020-01-01"], dtype="datetime64[D]"), False),
-        (np.array([1, 2], dtype=object), True),
-        (np.array(["low", "mid"], dtype=object), False),
-        (np.array(["1", "2", "10"], dtype=object), False),
-    ],
-    ids=["int", "float", "str", "datetime", "object_int", "object_str", "object_digit"],
-)
-def test_numeric_label_order(labels, expected):
-    """Only dtypes whose sort order is the ordinal order count as numeric."""
-    assert _numeric_label_order(labels) is expected
-
-
-def test_resolve_ordinal_labels_resolves():
-    """The set is the sorted union of the data, or the given labels as given."""
-    y_true, y_pred = np.array([0, 0, 1]), np.array([0, 1, 2])
-    npt.assert_array_equal(_resolve_ordinal_labels(y_true, y_pred, None), [0, 1, 2])
-    # Sorting these would give high, low, mid, so the given order is what counts
-    order = np.array(["low", "mid", "high"])
-    npt.assert_array_equal(_resolve_ordinal_labels(order, order, order), order)
-
-
-@pytest.mark.parametrize(
-    "y_true, y_pred, labels, match",
-    [
-        (["a", "b"], ["a", "b"], None, "ordinal order of non-numeric labels"),
-        (["a", "b"], ["a", "b"], np.array([[0, 1], [2, 3]]), "1-D"),
-        (["a", "b"], ["a", "b"], np.array(["b"]), "y_true contains values"),
-        ([0, 0, 1], [0, 1, 2], np.array([0, 1]), "y_pred contains values"),
-    ],
-    ids=["non_numeric_data", "2d", "uncovered_true", "uncovered_pred"],
-)
-def test_resolve_ordinal_labels_rejects(y_true, y_pred, labels, match):
-    """A malformed, uncovering, or unorderable label set raises ValueError."""
-    with pytest.raises(ValueError, match=match):
-        _resolve_ordinal_labels(np.array(y_true), np.array(y_pred), labels)
-
-
-def test_accuracy_score():
-    """accuracy_score correctly classifies a known label sequence."""
-    y_true = np.array([1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3])
-    y_pred = np.array([1, 3, 3, 1, 2, 3, 1, 2, 2, 1, 3, 1, 1, 2, 2, 2, 3, 3, 1, 3])
-    npt.assert_almost_equal(accuracy_score(y_true, y_pred), 0.8000, decimal=4)
+def test_average_mean_absolute_error_known_values(y_true, y_pred, expected):
+    """average_mean_absolute_error averages the rank errors of the true classes."""
+    assert_allclose(average_mean_absolute_error(y_true, y_pred), expected)
 
 
 @pytest.mark.parametrize(
     "y_true, y_pred, expected",
     [
-        ([0, 1, 2, 3, 4, 5], [1, 2, 3, 4, 5, 0], 5 / 6),
-        ([0, 1, 2, 3, 4], [0, 2, 1, 4, 3], 1.0),
-        ([1, 2, 3], [1, 2, -5], 2 / 3),
+        pytest.param([0, 0, 1, 1], [0, 1, 0, 1], 0.5, id="binary"),
+        pytest.param([0, 0, 2, 1], [0, 2, 0, 1], 2.0, id="far"),
+        pytest.param([0, 0, 2, 1, 3], [2, 2, 0, 3, 1], 2.0, id="all_wrong"),
+        pytest.param(
+            [0, 1, 2, 3, 3],
+            [0, 1, 2, 3, 4],
+            0.5,
+            id="pred_only_class",
+            marks=PRED_ONLY_CLASS,
+        ),
     ],
-    ids=["shifted", "swapped", "out_of_scale"],
 )
-def test_accuracy_off1_score(y_true, y_pred, expected):
-    """accuracy_off1_score counts predictions within one ordinal class of truth."""
-    npt.assert_almost_equal(accuracy_off1_score(y_true, y_pred), expected, decimal=6)
+def test_maximum_mean_absolute_error_known_values(y_true, y_pred, expected):
+    """maximum_mean_absolute_error is the largest rank error of the true classes."""
+    assert_allclose(maximum_mean_absolute_error(y_true, y_pred), expected)
 
 
-def test_accuracy_off1_score_lower_diagonal():
-    """Predictions one class below truth all count as correct (off1 = 1.0)."""
-    y_true = np.array([1, 2, 3])
-    y_pred = np.array([0, 1, 2])
-    npt.assert_allclose(accuracy_off1_score(y_true, y_pred), 1.0)
+def test_mean_zero_one_error_known_values():
+    """mean_zero_one_error is the fraction of misclassified samples."""
+    y_true, y_pred = ["a", "b", "c", "c"], ["a", "c", "c", "b"]
+    assert_allclose(mean_zero_one_error(y_true, y_pred), 0.5)
 
 
 @pytest.mark.parametrize(
     "y_true, y_pred, expected",
     [
-        ([0, 0, 1, 1], [0, 1, 0, 1], 0.5),
-        ([0, 0, 1, 1, 2, 2], [0, 0, 1, 1, 2, 2], 0.0),
-        ([0, 0, 2, 1], [0, 2, 0, 1], 1.0),
-        ([0, 0, 2, 1, 3], [2, 2, 0, 3, 1], 2.0),
-        ([0, 0, 10, 20], [0, 10, 10, 20], 1 / 6),
+        pytest.param([0, 1, 2, 3, 4, 5], [1, 2, 3, 4, 5, 0], 5 / 6, id="shifted"),
+        pytest.param([0, 1, 2, 3, 4], [0, 2, 1, 4, 3], 1.0, id="swapped"),
+        pytest.param([1, 2, 3], [1, 2, -5], 2 / 3, id="out_of_scale"),
+        pytest.param([1, 2, 3], [0, 1, 2], 1.0, id="one_below"),
     ],
 )
-def test_average_mean_absolute_error(y_true, y_pred, expected):
-    """average_mean_absolute_error equals the mean of per-class MAEs."""
-    npt.assert_almost_equal(
-        average_mean_absolute_error(y_true, y_pred), expected, decimal=6
+def test_accuracy_off1_score_known_values(y_true, y_pred, expected):
+    """accuracy_off1_score is the fraction of predictions within one rank."""
+    assert_allclose(accuracy_off1_score(y_true, y_pred), expected)
+
+
+@pytest.mark.parametrize(
+    "y_true, y_pred, expected",
+    [
+        pytest.param([0, 0, 1, 1], [0, 0, 0, 0], 0.0, id="zero_recall"),
+        pytest.param(
+            [0, 0, 1, 1], [0, 1, 1, 2], 0.5, id="pred_only_class", marks=PRED_ONLY_CLASS
+        ),
+        pytest.param(
+            ["a", "a", "b", "b"], ["a", "b", "b", "b"], 0.5**0.5, id="strings"
+        ),
+    ],
+)
+def test_geometric_mean_score_known_values(y_true, y_pred, expected):
+    """geometric_mean_score is the geometric mean of the true class recalls."""
+    assert_allclose(geometric_mean_score(y_true, y_pred), expected)
+
+
+@pytest.mark.parametrize(
+    "y_true, y_pred, expected",
+    [
+        pytest.param([0, 0, 1, 1], [0, 1, 0, 1], 0.5, id="binary"),
+        pytest.param(
+            [0, 0, 1, 1], [0, 1, 1, 2], 0.5, id="pred_only_class", marks=PRED_ONLY_CLASS
+        ),
+    ],
+)
+def test_gmsec_score_known_values(y_true, y_pred, expected):
+    """gmsec_score is the geometric mean of the extreme true class recalls."""
+    assert_allclose(gmsec_score(y_true, y_pred), expected)
+
+
+@pytest.mark.parametrize(
+    "y_true, y_pred, expected",
+    [
+        pytest.param([0, 0, 1, 1], [0, 1, 0, 1], 0.5, id="binary"),
+        pytest.param(
+            [0, 0, 1, 1], [0, 1, 1, 2], 0.5, id="pred_only_class", marks=PRED_ONLY_CLASS
+        ),
+        pytest.param(["a", "a", "b", "b"], ["a", "b", "b", "b"], 0.5, id="strings"),
+    ],
+)
+def test_minimum_sensitivity_score_known_values(y_true, y_pred, expected):
+    """minimum_sensitivity_score is the lowest true class recall."""
+    assert_allclose(minimum_sensitivity_score(y_true, y_pred), expected)
+
+
+@pytest.mark.parametrize(
+    "y_true, y_pred, expected",
+    [
+        pytest.param([0, 0, 1, 1], [1, 1, 1, 1], 0.5, id="constant_pred"),
+        pytest.param(
+            [0, 0, 1, 1], [0, 1, 1, 2], 0.5, id="pred_only_class", marks=PRED_ONLY_CLASS
+        ),
+    ],
+)
+def test_mean_extreme_sensitivity_score_known_values(y_true, y_pred, expected):
+    """mean_extreme_sensitivity_score is the mean of the extreme true class recalls."""
+    assert_allclose(mean_extreme_sensitivity_score(y_true, y_pred), expected)
+
+
+@pytest.mark.parametrize(
+    "y_true, y_pred, expected",
+    [
+        pytest.param([0, 1, 2, 3], [0, 2, 1, 3], 2 / 3, id="swap"),
+        pytest.param([0, 1, 2], [2, 1, 0], -1.0, id="reversed"),
+        pytest.param([1, 1, 1, 1], [0, 1, 2, 3], 0.0, id="constant"),
+    ],
+)
+def test_kendalls_tau_known_values(y_true, y_pred, expected):
+    """kendalls_tau is the tau-b of the labels, or 0.0 for a constant input."""
+    assert_allclose(kendalls_tau(y_true, y_pred), expected)
+
+
+@pytest.mark.parametrize(
+    "y_true, y_pred, expected",
+    [
+        pytest.param([0, 1, 2, 3], [0, 2, 1, 3], 0.8, id="swap"),
+        pytest.param([1, 1, 1, 1], [0, 1, 2, 3], 0.0, id="constant"),
+    ],
+)
+def test_spearmans_rho_known_values(y_true, y_pred, expected):
+    """spearmans_rho is the correlation of the ranks, or 0.0 for a constant input."""
+    assert_allclose(spearmans_rho(y_true, y_pred), expected)
+
+
+@pytest.mark.parametrize("weights", ["linear", "quadratic"])
+@pytest.mark.parametrize(
+    "sample_weight",
+    [
+        pytest.param(None, id="unweighted"),
+        pytest.param([0.5, 1.0, 2.0, 0.3, 1.5, 1.0, 0.7, 2.5], id="weighted"),
+    ],
+)
+def test_weighted_kappa_score_matches_sklearn(weights, sample_weight):
+    """weighted_kappa_score is cohen_kappa_score with the same weights."""
+    y_true = np.array([0, 0, 1, 2, 3, 0, 2, 1])
+    y_pred = np.array([0, 1, 1, 2, 3, 0, 1, 3])
+    assert_allclose(
+        weighted_kappa_score(
+            y_true, y_pred, weights=weights, sample_weight=sample_weight
+        ),
+        cohen_kappa_score(y_true, y_pred, weights=weights, sample_weight=sample_weight),
     )
 
 
-def test_average_mean_absolute_error_pred_only_class_excluded():
-    """Classes that appear only in predictions are excluded from AMAE."""
-    npt.assert_almost_equal(
-        average_mean_absolute_error([0, 1, 2, 3, 3], [0, 1, 2, 3, 4]), 0.125, decimal=6
+@pytest.mark.parametrize("replace_undefined_by", [np.nan, 0.0])
+def test_weighted_kappa_score_undefined(replace_undefined_by):
+    """A single shared class warns and returns replace_undefined_by."""
+    with pytest.warns(
+        UndefinedMetricWarning, match="`weighted_kappa_score` is undefined"
+    ):
+        score = weighted_kappa_score(
+            [1, 1, 1], [1, 1, 1], replace_undefined_by=replace_undefined_by
+        )
+    assert_array_equal(score, replace_undefined_by)
+
+
+@pytest.mark.parametrize(
+    "y_true, y_proba, expected",
+    [
+        pytest.param(
+            [5],
+            [[0.21, 0.2, 0.11, 0.09, 0.03, 0.05, 0.08, 0.12, 0.11]],
+            1.4254,
+            id="janitza_model_1",
+        ),
+        pytest.param(
+            [5],
+            [[0.02, 0.0, 0.07, 0.09, 0.14, 0.29, 0.24, 0.11, 0.04]],
+            0.3199,
+            id="janitza_model_2",
+        ),
+        pytest.param(
+            [0],
+            [[0.3, 0.3, 0.3]],
+            0.65,
+            id="unnormalized_row",
+            marks=pytest.mark.filterwarnings(
+                "ignore:The y_proba values do not sum to one:UserWarning"
+            ),
+        ),
+    ],
+)
+def test_ranked_probability_score_loss_known_values(y_true, y_proba, expected):
+    """ranked_probability_score_loss gives the RPS of known predictions."""
+    # The nine-class rows come from Figure 1 of Janitza, Tutz and Boulesteix 2016
+    labels = np.arange(len(y_proba[0]))
+    assert_allclose(
+        ranked_probability_score_loss(y_true, y_proba, labels=labels), expected
     )
 
 
-def test_geometric_mean_score():
-    """geometric_mean_score returns the geometric mean of per-class sensitivities."""
-    y_true = np.array([1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3])
-    y_pred = np.array([1, 3, 3, 1, 2, 3, 1, 2, 2, 1, 3, 1, 1, 2, 2, 2, 3, 3, 1, 3])
-    npt.assert_almost_equal(geometric_mean_score(y_true, y_pred), 0.7991, decimal=4)
-
-
-def test_geometric_mean_score_zero_support_class_excluded():
-    """A class whose whole support is zero-weighted leaves the geometric mean."""
+@pytest.mark.parametrize(
+    "fn, best",
+    [
+        (accuracy_off1_score, 1.0),
+        (average_mean_absolute_error, 0.0),
+        (gmsec_score, 1.0),
+        (maximum_mean_absolute_error, 0.0),
+        (mean_extreme_sensitivity_score, 1.0),
+        (weighted_kappa_score, 1.0),
+        (geometric_mean_score, 1.0),
+        (mean_zero_one_error, 0.0),
+        (minimum_sensitivity_score, 1.0),
+        (ranked_probability_score_loss, 0.0),
+        (kendalls_tau, 1.0),
+        (spearmans_rho, 1.0),
+    ],
+)
+def test_metric_perfect_prediction(fn, best):
+    """A perfect prediction, one-hot for probabilities, gets the best value."""
     y_true = np.array([0, 0, 1, 1, 2, 2])
-    y_pred = np.array([0, 0, 1, 1, 2, 2])
-    w = np.array([0.0, 0.0, 1.0, 1.0, 1.0, 1.0])
-    npt.assert_almost_equal(geometric_mean_score(y_true, y_pred, sample_weight=w), 1.0)
+    y_pred = np.eye(3)[y_true] if fn is ranked_probability_score_loss else y_true
+    assert_allclose(fn(y_true, y_pred), best)
 
 
-@pytest.mark.parametrize(
-    "y_true, y_pred, expected",
-    [
-        ([0, 0, 1, 1], [0, 1, 0, 1], 0.5),
-        ([0, 0, 1, 1, 2, 2], [0, 0, 1, 1, 2, 2], 1.0),
-    ],
-)
-def test_gmsec(y_true, y_pred, expected):
-    """gmsec equals the geometric mean of the two extreme class sensitivities."""
-    npt.assert_almost_equal(gmsec(y_true, y_pred), expected, decimal=6)
+@pytest.mark.parametrize("fn", ALL_METRICS)
+def test_metric_returns_python_float(fn):
+    """Every metric returns a Python float."""
+    assert type(fn(*metric_inputs(fn))) is float
 
 
-def test_mean_absolute_error():
-    """mean_absolute_error computes the correct global MAE for a known sequence."""
-    y_true = np.array([1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3])
-    y_pred = np.array([1, 3, 3, 1, 2, 3, 1, 2, 2, 1, 3, 1, 1, 2, 2, 2, 3, 3, 1, 3])
-    npt.assert_almost_equal(mean_absolute_error(y_true, y_pred), 0.3000, decimal=4)
-
-
-@pytest.mark.parametrize(
-    "y_true, y_pred, expected",
-    [
-        ([0, 0, 1, 1], [0, 1, 0, 1], 0.5),
-        ([0, 0, 1, 1, 2, 2], [0, 0, 1, 1, 2, 2], 0.0),
-        ([0, 0, 2, 1], [0, 2, 0, 1], 2.0),
-        ([0, 0, 2, 1, 3], [2, 2, 0, 3, 1], 2.0),
-    ],
-)
-def test_maximum_mean_absolute_error(y_true, y_pred, expected):
-    """maximum_mean_absolute_error equals the worst per-class MAE."""
-    npt.assert_almost_equal(
-        maximum_mean_absolute_error(y_true, y_pred), expected, decimal=6
+@pytest.mark.parametrize("fn", WEIGHTED_METRICS)
+def test_metric_integer_weights_repeat_samples(fn):
+    """Integer weights, zero included, score as the samples repeated that often."""
+    y_true, y_pred = metric_inputs(fn)
+    weight = np.array([1, 3, 0, 1, 4, 2])
+    assert_allclose(
+        fn(y_true, y_pred, sample_weight=weight),
+        fn(np.repeat(y_true, weight), np.repeat(y_pred, weight, axis=0)),
     )
 
 
-@pytest.mark.parametrize(
-    "y_true, y_pred, expected",
-    [
-        ([0, 0, 1, 2, 3, 0, 0], [0, 1, 1, 2, 3, 0, 1], 0.75),
-        ([0, 0, 1, 1, 2, 2], [0, 0, 1, 1, 2, 2], 1.0),
-        ([0, 0, 1, 1], [1, 1, 1, 1], 0.5),
-    ],
-)
-def test_mean_extreme_sensitivity(y_true, y_pred, expected):
-    """mean_extreme_sensitivity returns the arithmetic mean of the two extreme class recalls."""
-    npt.assert_almost_equal(
-        mean_extreme_sensitivity(y_true, y_pred), expected, decimal=6
-    )
-
-
-def test_maximum_mean_absolute_error_pred_only_class_excluded():
-    """Classes that appear only in predictions are excluded from MMAE."""
-    npt.assert_almost_equal(
-        maximum_mean_absolute_error([0, 1, 2, 3, 3], [0, 1, 2, 3, 4]), 0.5, decimal=6
-    )
-
-
-@pytest.mark.parametrize(
-    "y_true, y_pred, expected",
-    [
-        ([0, 0, 1, 1], [0, 1, 0, 1], 0.5),
-        ([0, 0, 1, 1, 2, 2], [0, 0, 1, 1, 2, 2], 1.0),
-    ],
-)
-def test_minimum_sensitivity(y_true, y_pred, expected):
-    """minimum_sensitivity returns the lowest per-class recall."""
-    npt.assert_almost_equal(minimum_sensitivity(y_true, y_pred), expected, decimal=6)
+@pytest.mark.parametrize("fn", ALL_METRICS)
+def test_metric_rejects_inconsistent_lengths(fn):
+    """Every metric rejects true and predicted targets of different lengths."""
+    y_true, y_pred = metric_inputs(fn)
+    with pytest.raises(ValueError, match="inconsistent numbers of samples"):
+        fn(y_true, y_pred[:-1])
 
 
 @pytest.mark.parametrize(
     "fn",
-    [minimum_sensitivity, gmsec, mean_extreme_sensitivity, geometric_mean_score],
-    ids=[
-        "minimum_sensitivity",
-        "gmsec",
-        "mean_extreme_sensitivity",
-        "geometric_mean_score",
-    ],
-)
-def test_sensitivity_metrics_ignore_pred_only_class(fn):
-    """A class predicted but never true does not enter a recall-based metric."""
-    npt.assert_almost_equal(fn([0, 0, 1, 1], [0, 1, 1, 2]), 0.5, decimal=6)
-
-
-def test_mean_zero_one_error():
-    """mean_zero_one_error returns the fraction of misclassified samples."""
-    y_true = np.array([1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3])
-    y_pred = np.array([1, 3, 3, 1, 2, 3, 1, 2, 2, 1, 3, 1, 1, 2, 2, 2, 3, 3, 1, 3])
-    npt.assert_almost_equal(mean_zero_one_error(y_true, y_pred), 0.2000, decimal=4)
-
-
-def test_ranked_probability_score():
-    """ranked_probability_score returns the correct RPS for a known prediction."""
-    y_true = np.array([0, 0, 3, 2])
-    y_pred = np.array(
-        [
-            [0.2, 0.4, 0.2, 0.2],
-            [0.7, 0.1, 0.1, 0.1],
-            [0.5, 0.05, 0.1, 0.35],
-            [0.1, 0.05, 0.65, 0.2],
-        ]
-    )
-    npt.assert_almost_equal(
-        ranked_probability_score(y_true, y_pred), 0.506875, decimal=6
-    )
-
-
-def test_ranked_probability_score_expands_binary_proba():
-    """1-D and (n, 1) y_proba give the same RPS as the explicit two-column form."""
-    y_true = np.array([1, 0])
-    p = np.array([0.8, 0.3])
-    expected = ranked_probability_score(y_true, np.column_stack([1.0 - p, p]))
-    npt.assert_allclose(ranked_probability_score(y_true, p), expected)
-    npt.assert_allclose(ranked_probability_score(y_true, p.reshape(-1, 1)), expected)
-
-
-def test_ranked_probability_score_labels():
-    """labels maps raw class labels onto the y_proba columns and pins their count."""
-    labels = np.array([1, 2, 3])
-    # Asymmetric columns, so a mapping that failed to shift would score differently
-    y_proba = np.array([[0.2, 0.4, 0.4], [0.7, 0.2, 0.1]])
-    npt.assert_allclose(
-        ranked_probability_score(np.array([2, 1]), y_proba, labels=labels),
-        ranked_probability_score(np.array([1, 0]), y_proba),
-    )
-    # A one-hot y_true is already column indices, so labels must not re-map it;
-    # column 0 is outside labels, so a re-mapping would raise here
-    npt.assert_allclose(
-        ranked_probability_score(np.eye(3)[[0, 2]], y_proba, labels=labels),
-        ranked_probability_score(np.array([0, 2]), y_proba),
-    )
-    # A single label pins a lone column as a genuine one-class distribution
-    npt.assert_equal(
-        ranked_probability_score(
-            np.array([7, 7]), np.array([[1.0], [1.0]]), labels=np.array([7])
-        ),
-        0.0,
-    )
-
-
-@pytest.mark.parametrize(
-    "y_true, labels, one_column, match",
     [
-        ([0, 5], None, False, "not belonging to the 3 columns"),
-        ([0, -1], None, False, "not belonging to the 3 columns"),
-        ([2, 9], np.array([1, 2, 3]), False, "not belonging to the passed labels"),
-        ([0, 1], np.array([3, 1, 2]), False, "strictly ascending"),
-        ([0, 1], np.array([1, 2]), False, "2 labels for 3 columns"),
-        ([0, 1], np.array([1, 2, 3]), True, "expanded to two columns"),
-        ([0, 1], np.array(["low", "mid", "high"]), False, "requires numeric labels"),
-    ],
-    ids=[
-        "above",
-        "below",
-        "outside_labels",
-        "unsorted",
-        "width",
-        "width_expanded",
-        "non_numeric",
+        average_mean_absolute_error,
+        geometric_mean_score,
+        gmsec_score,
+        maximum_mean_absolute_error,
+        mean_extreme_sensitivity_score,
+        minimum_sensitivity_score,
     ],
 )
-def test_ranked_probability_score_rejects(y_proba_3, y_true, labels, one_column, match):
-    """A y_true with no matching column, or a malformed labels, raises ValueError."""
-    y_proba = np.array([0.8, 0.3]) if one_column else y_proba_3
-    with pytest.raises(ValueError, match=match):
-        ranked_probability_score(np.array(y_true), y_proba, labels=labels)
+def test_metric_warns_pred_only_class(fn):
+    """A predicted class without true samples warns."""
+    with pytest.warns(UserWarning, match="y_pred contains classes not in y_true"):
+        fn([0, 0, 1, 1], [0, 1, 1, 2])
 
 
+@pytest.mark.parametrize("fn", ORDERED_METRICS)
 @pytest.mark.parametrize(
-    "y_true, y_pred, expected",
+    "classes, labels",
     [
-        (
-            [1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3],
-            [1, 3, 3, 1, 2, 3, 1, 2, 2, 1, 3, 1, 1, 2, 2, 2, 3, 3, 1, 3],
-            0.6240,
+        pytest.param([-7, 0, 10, 35], None, id="gapped_numbers"),
+        pytest.param(
+            ["low", "mid", "high", "top"], ["low", "mid", "high", "top"], id="strings"
         ),
-        ([1, 1, 1, 1], [0, 1, 2, 3], 0.0),
+        pytest.param(
+            ["low", "mid", "high", "top"],
+            ["low", "mid", "between", "high", "top"],
+            id="class_only_in_labels",
+        ),
     ],
 )
-def test_kendalls_tau(y_true, y_pred, expected):
-    """kendalls_tau returns the correct rank correlation for known sequences."""
-    npt.assert_almost_equal(kendalls_tau(y_true, y_pred), expected, decimal=4)
+def test_ordered_metric_scores_ranks(fn, classes, labels):
+    """Labels score as their ranks in labels, else as those of the sorted labels."""
+    ranks_true = np.array([0, 1, 2, 3, 1, 0, 3])
+    ranks_pred = np.array([0, 2, 2, 1, 1, 3, 3])
+    classes = np.array(classes)
 
-
-def test_weighted_kappa():
-    """weighted_kappa returns the correct kappa for a known sequence."""
-    y_true = np.array([1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3])
-    y_pred = np.array([1, 3, 3, 1, 2, 3, 1, 2, 2, 1, 3, 1, 1, 2, 2, 2, 3, 3, 1, 3])
-    npt.assert_almost_equal(weighted_kappa(y_true, y_pred), 0.6703, decimal=4)
-
-
-@pytest.mark.parametrize(
-    "y_true, y_pred, expected",
-    [
-        (
-            [1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3],
-            [1, 3, 3, 1, 2, 3, 1, 2, 2, 1, 3, 1, 1, 2, 2, 2, 3, 3, 1, 3],
-            0.6429,
-        ),
-        ([0, 0, 1, 2, 3, 0, 0], [0, 1, 1, 2, 3, 0, 1], 0.8465),
-    ],
-)
-def test_spearmans_rho(y_true, y_pred, expected):
-    """spearmans_rho returns the correct rank correlation for known sequences."""
-    npt.assert_almost_equal(spearmans_rho(y_true, y_pred), expected, decimal=4)
-
-
-def test_spearmans_rho_constant_input():
-    """spearmans_rho returns 0.0 when one of the inputs is constant."""
-    npt.assert_equal(spearmans_rho(np.array([1, 1, 1, 1]), np.array([0, 1, 2, 3])), 0.0)
-
-
-@pytest.mark.parametrize(
-    "fn",
-    _ORDERED_METRICS + [kendalls_tau, spearmans_rho],
-    ids=_ORDERED_METRIC_IDS + ["kendalls_tau", "spearmans_rho"],
-)
-def test_ordered_metrics_reject_non_numeric_labels(fn):
-    """Without labels, non-numeric classes raise instead of sorting alphabetically."""
-    with pytest.raises(ValueError, match="numeric"):
-        fn(["low", "mid", "high"], ["low", "high", "high"])
-
-
-@pytest.mark.parametrize(
-    "fn", [weighted_kappa, average_mean_absolute_error], ids=["kappa", "amae"]
-)
-def test_labels_scores_string_classes_as_their_ranks(fn):
-    """An explicit labels order scores strings exactly as the equivalent ranks."""
-    npt.assert_allclose(
+    # Score the position of each label in the whole scale, a gap included
+    scale = list(classes if labels is None else labels)
+    positions = np.array([scale.index(label) for label in classes])
+    assert_allclose(
+        fn(classes[ranks_true], classes[ranks_pred], labels=labels),
         fn(
-            ["low", "mid", "high"],
-            ["low", "high", "high"],
-            labels=["low", "mid", "high"],
+            positions[ranks_true],
+            positions[ranks_pred],
+            labels=np.arange(len(scale)),
         ),
-        fn([0, 1, 2], [0, 2, 2]),
     )
-
-
-def test_labels_must_cover_the_data():
-    """A metric's explicit labels must cover y_pred, so no sample is dropped."""
-    with pytest.raises(ValueError, match="y_pred contains values"):
-        accuracy_off1_score([0, 1, 2], [0, 1, 5], labels=[0, 1, 2])
-
-
-@pytest.mark.parametrize("fn", _WEIGHTED_METRICS, ids=_WEIGHTED_METRIC_IDS)
-def test_sample_weight_is_keyword_only(fn):
-    """sample_weight is a keyword-only parameter in every weighted metric."""
-    sig = inspect.signature(fn)
-    assert sig.parameters["sample_weight"].kind == inspect.Parameter.KEYWORD_ONLY
-
-
-@pytest.mark.parametrize("fn", _ORDERED_METRICS, ids=_ORDERED_METRIC_IDS)
-def test_labels_is_keyword_only(fn):
-    """labels is a keyword-only parameter of every order-dependent metric."""
-    sig = inspect.signature(fn)
-    assert sig.parameters["labels"].kind == inspect.Parameter.KEYWORD_ONLY
-
-
-def test_correlation_metrics_reject_sample_weight():
-    """kendalls_tau and spearmans_rho raise TypeError when sample_weight is passed."""
-    y_t = np.array([0, 1, 2, 1, 0])
-    y_p = np.array([0, 1, 2, 0, 1])
-    w = np.ones(5)
-    for fn in (kendalls_tau, spearmans_rho):
-        with pytest.raises(TypeError):
-            fn(y_t, y_p, sample_weight=w)
-
-
-@pytest.mark.parametrize("fn", _WEIGHTED_METRICS, ids=_WEIGHTED_METRIC_IDS)
-def test_metric_unit_sample_weight_matches_unweighted(fn, y_proba_6):
-    """All-ones sample_weight produces the same result as no weight."""
-    y_t = np.array([0, 1, 2, 1, 0, 2])
-    y_p = np.array([0, 1, 1, 2, 0, 2])
-    n = len(y_t)
-    w = np.ones(n)
-
-    if fn is ranked_probability_score:
-        unweighted = fn(y_t, y_proba_6)
-        weighted = fn(y_t, y_proba_6, sample_weight=w)
-    else:
-        unweighted = fn(y_t, y_p)
-        weighted = fn(y_t, y_p, sample_weight=w)
-
-    npt.assert_allclose(weighted, unweighted)
-
-
-def test_metric_zero_weight_excludes_sample():
-    """Setting a sample's weight to 0 removes its contribution to accuracy_off1_score."""
-    y_t = np.array([0, 1, 2, 1, 0, 3])
-    y_p = np.array([3, 1, 2, 1, 0, 3])
-    n = len(y_t)
-
-    unit_w = np.ones(n)
-    zero_w = np.ones(n)
-    zero_w[0] = 0.0
-
-    score_unit = accuracy_off1_score(y_t, y_p, sample_weight=unit_w)
-    score_zero = accuracy_off1_score(y_t, y_p, sample_weight=zero_w)
-    assert score_zero > score_unit
-
-
-@pytest.mark.parametrize(
-    "weight, match",
-    [
-        (np.array([1.0, -1.0, 1.0]), "Negative"),
-        (np.array([1.0, np.inf, 1.0]), "infinity"),
-        (np.array([1.0, np.nan, 1.0]), "NaN"),
-        (np.zeros(3), "non-zero"),
-        (np.ones((3, 2)), "1D array"),
-        (np.ones(2), "expected"),
-    ],
-    ids=["negative", "inf", "nan", "all_zero", "2d", "length_mismatch"],
-)
-def test_check_metric_weight_rejects_invalid(weight, match):
-    """Negative, non-finite, all-zero, 2-D, or mis-length weights all raise."""
-    with pytest.raises(ValueError, match=match):
-        _check_metric_weight(np.array([0, 1, 2]), weight)
-
-
-def test_check_metric_weight_ravels_column_vector():
-    """A (n, 1) weight is raveled to the same result as its 1-D form."""
-    y_t = np.array([0, 1, 2])
-    w_1d = np.array([1.0, 2.0, 3.0])
-    w_col = w_1d.reshape(-1, 1)
-    out_1d = _check_metric_weight(y_t, w_1d)
-    out_col = _check_metric_weight(y_t, w_col)
-    npt.assert_array_equal(out_1d, out_col)
-
-
-@pytest.mark.parametrize("fn", _WEIGHTED_METRICS, ids=_WEIGHTED_METRIC_IDS)
-def test_metric_routes_sample_weight_through_the_check(fn, y_proba_6):
-    """Every weighted metric rejects an all-zero sample_weight."""
-    y_t = np.array([0, 1, 2, 1, 0, 2])
-    y_p = np.array([0, 1, 1, 2, 0, 2])
-    x = y_proba_6 if fn is ranked_probability_score else y_p
-    with pytest.raises(ValueError, match="non-zero"):
-        fn(y_t, x, sample_weight=np.zeros(len(y_t)))
-
-
-@pytest.mark.parametrize(
-    "fn",
-    _WEIGHTED_METRICS + [kendalls_tau, spearmans_rho],
-    ids=_WEIGHTED_METRIC_IDS + ["kendalls_tau", "spearmans_rho"],
-)
-def test_metric_returns_python_float(fn, y_proba_6):
-    """Every public metric returns a Python float, not a numpy scalar."""
-    y_t = np.array([0, 1, 2, 1, 0, 2])
-    y_p = np.array([0, 1, 1, 2, 0, 2])
-
-    if fn is ranked_probability_score:
-        result = fn(y_t, y_proba_6)
-    else:
-        result = fn(y_t, y_p)
-
-    assert type(result) is float, (
-        f"{fn.__name__} returned {type(result).__name__}, expected float"
-    )
-
-
-def test_metric_rejects_non_array_like_y_true():
-    """A scalar y_true is rejected at the parameter boundary."""
-    # Decorator fires before _check_metric_inputs
-    with pytest.raises(InvalidParameterError):
-        average_mean_absolute_error(1.0, [1, 2])

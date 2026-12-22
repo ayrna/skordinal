@@ -9,14 +9,14 @@ from ._metrics import (
     accuracy_off1_score,
     average_mean_absolute_error,
     geometric_mean_score,
-    gmsec,
+    gmsec_score,
     kendalls_tau,
     maximum_mean_absolute_error,
-    mean_extreme_sensitivity,
+    mean_extreme_sensitivity_score,
     mean_zero_one_error,
-    minimum_sensitivity,
+    minimum_sensitivity_score,
     spearmans_rho,
-    weighted_kappa,
+    weighted_kappa_score,
 )
 
 _SCORERS = {
@@ -35,12 +35,12 @@ _SCORERS = {
     "accuracy_score": make_scorer(accuracy_score),
     "accuracy_off1_score": make_scorer(accuracy_off1_score),
     "geometric_mean_score": make_scorer(geometric_mean_score),
-    "gmsec": make_scorer(gmsec),
-    "mean_extreme_sensitivity": make_scorer(mean_extreme_sensitivity),
+    "gmsec": make_scorer(gmsec_score),
+    "mean_extreme_sensitivity": make_scorer(mean_extreme_sensitivity_score),
     "kendalls_tau": make_scorer(kendalls_tau),
-    "minimum_sensitivity": make_scorer(minimum_sensitivity),
+    "minimum_sensitivity": make_scorer(minimum_sensitivity_score),
     "spearmans_rho": make_scorer(spearmans_rho),
-    "weighted_kappa": make_scorer(weighted_kappa),
+    "weighted_kappa": make_scorer(weighted_kappa_score),
 }
 
 
