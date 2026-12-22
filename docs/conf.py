@@ -120,10 +120,13 @@ sphinx_gallery_conf = {
         [
             "../examples/getting_started",
             "../examples/classifiers",
+            "../examples/tree",
             "../examples/metrics",
             "../examples/experiments",
         ]
     ),
+    "doc_module": ("skordinal",),
+    "backreferences_dir": "api/generated/backreferences",
     "within_subsection_order": "FileNameSortKey",
     "ignore_pattern": r"run_recipe\.py",
 }

@@ -9,7 +9,6 @@ import pytest
 from scipy.optimize import check_grad
 from sklearn.exceptions import ConvergenceWarning, NotFittedError
 
-from skordinal.datasets import make_ordinal_classification
 from skordinal.neural_network import NNPOM
 
 
@@ -23,19 +22,6 @@ def X():
 def y():
     """Create sample target variables for testing."""
     return np.array([0, 1, 1, 0, 1])
-
-
-@pytest.fixture
-def ordinal_data():
-    """Create a synthetic 3-class ordinal dataset for behavioural tests."""
-    return make_ordinal_classification(
-        n_samples=90,
-        n_features=4,
-        n_classes=3,
-        n_informative=4,
-        noise=0.1,
-        random_state=0,
-    )
 
 
 @pytest.mark.parametrize(

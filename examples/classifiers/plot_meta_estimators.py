@@ -67,7 +67,7 @@ models = {
 # Which route helps depends on the data. Here the regression route gains
 # the most, and the other two stay close to the nominal baseline.
 
-from skordinal.metrics import accuracy_score, mean_absolute_error, weighted_kappa
+from skordinal.metrics import accuracy_score, mean_absolute_error, weighted_kappa_score
 
 predictions = {}
 print(f"{'':30s} {'accuracy':>8s} {'MAE':>6s} {'kappa':>6s}")
@@ -77,7 +77,7 @@ for name, clf in models.items():
     print(
         f"{name:30s} {accuracy_score(y_test, y_pred):8.3f} "
         f"{mean_absolute_error(y_test, y_pred):6.3f} "
-        f"{weighted_kappa(y_test, y_pred):6.3f}"
+        f"{weighted_kappa_score(y_test, y_pred):6.3f}"
     )
 
 # %%

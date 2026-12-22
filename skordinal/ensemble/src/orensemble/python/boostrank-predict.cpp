@@ -26,9 +26,9 @@ void setInvalidArgsErrorPred()
 lemga::DataSet *loadPredData(PyObject *features, const boostrankParams &params)
 {
     lemga::DataSet *pd = new lemga::DataSet();
-    ssize_t n_test = PyList_Size(features);
+    Py_ssize_t n_test = PyList_Size(features);
 
-    for (ssize_t i = 0; i < n_test; ++i)
+    for (Py_ssize_t i = 0; i < n_test; ++i)
     {
         lemga::Input x(params.n_in);
         lemga::Output y(params.n_out);
