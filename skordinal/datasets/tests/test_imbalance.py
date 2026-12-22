@@ -9,6 +9,8 @@ from skordinal.datasets import (
     maximum_imbalance_ratio,
 )
 
+IMBALANCE_RATIOS = [average_imbalance_ratio, maximum_imbalance_ratio]
+
 
 def test_imbalance_metrics_from_target_counts():
     """AIR and MIR are computed from class frequencies in a target vector."""
@@ -57,3 +59,26 @@ def test_target_parameter_is_validated():
     """Public functions reject values that are not array-like targets."""
     with pytest.raises(ValueError, match="array-like"):
         average_imbalance_ratio(None)
+
+
+@pytest.mark.parametrize(
+    "y, match",
+    [
+        pytest.param(
+            np.array([0, "a", 0], dtype=object),
+            "comparable class labels",
+            id="mixed-types",
+        ),
+        pytest.param([0, None, 1], "comparable class labels", id="none"),
+        pytest.param(
+            np.array([frozenset({1}), frozenset({2}), frozenset({1})], dtype=object),
+            "total order",
+            id="partial-order",
+        ),
+    ],
+)
+@pytest.mark.parametrize("fn", IMBALANCE_RATIOS)
+def test_imbalance_ratio_invalid_labels(fn, y, match):
+    """Labels that are missing, cannot be compared or lack a total order raise."""
+    with pytest.raises(ValueError, match=match):
+        fn(y)

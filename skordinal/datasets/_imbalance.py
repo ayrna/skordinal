@@ -2,32 +2,33 @@
 
 from __future__ import annotations
 
-from collections import Counter
+import math
 
+import numpy as np
 from sklearn.utils._param_validation import validate_params
 from sklearn.utils.validation import check_array
 
 
-def _class_counts(y) -> dict[object, int]:
-    """Return the count of each class in a one-dimensional target array."""
-    targets = check_array(y, ensure_2d=False, dtype=None, input_name="y")
-    if targets.ndim != 1:
-        raise ValueError(f"y must be one-dimensional; got shape {targets.shape}.")
-
-    counts = dict(Counter(targets.tolist()))
-    if len(counts) < 2:
+def _class_counts(y):
+    """Return the number of samples of each class of a one-dimensional target.
+    Raise a ValueError unless it holds two or more classes of totally ordered labels.
+    """
+    y = check_array(y, ensure_2d=False, dtype=None, input_name="y")
+    if y.ndim != 1:
+        raise ValueError(f"y must be one-dimensional; got shape {y.shape}.")
+    try:
+        classes, counts = np.unique(y, return_counts=True)
+    except TypeError as exc:
+        raise ValueError(
+            f"y must hold comparable class labels without missing values; got {exc}."
+        ) from exc
+    if y.dtype == object and not (classes[:-1] < classes[1:]).all():
+        raise ValueError(
+            f"y must hold class labels with a total order; got {classes.tolist()}."
+        )
+    if counts.size < 2:
         raise ValueError("y must contain at least two distinct classes.")
     return counts
-
-
-def _class_imbalance_ratios(class_counts: dict[object, int]) -> list[float]:
-    """Return the per-class imbalance ratios for validated class counts."""
-    total_samples = sum(class_counts.values())
-    n_classes = len(class_counts)
-    return [
-        (total_samples - count) / ((n_classes - 1) * count)
-        for count in class_counts.values()
-    ]
 
 
 @validate_params({"y": ["array-like"]}, prefer_skip_nested_validation=True)
@@ -60,8 +61,8 @@ def average_imbalance_ratio(y) -> float:
     Raises
     ------
     ValueError
-        If ``y`` is not one-dimensional or contains fewer than two distinct
-        classes.
+        If ``y`` is not one-dimensional, holds missing or incomparable labels, or
+        has fewer than two classes.
 
     References
     ----------
@@ -82,9 +83,9 @@ def average_imbalance_ratio(y) -> float:
     >>> dataset = load_dataset("balance_scale")
     >>> air = average_imbalance_ratio(dataset.target)
     """
-    class_counts = _class_counts(y)
-    class_irs = _class_imbalance_ratios(class_counts)
-    return sum(class_irs) / len(class_irs)
+    counts = _class_counts(y)
+    ratios = (counts.sum() - counts) / (float(counts.size - 1) * counts)
+    return math.fsum(ratios) / ratios.size
 
 
 @validate_params({"y": ["array-like"]}, prefer_skip_nested_validation=True)
@@ -114,8 +115,8 @@ def maximum_imbalance_ratio(y) -> float:
     Raises
     ------
     ValueError
-        If ``y`` is not one-dimensional or contains fewer than two distinct
-        classes.
+        If ``y`` is not one-dimensional, holds missing or incomparable labels, or
+        has fewer than two classes.
 
     References
     ----------
@@ -130,5 +131,5 @@ def maximum_imbalance_ratio(y) -> float:
     >>> dataset = load_dataset("balance_scale")
     >>> mir = maximum_imbalance_ratio(dataset.target)
     """
-    class_counts = _class_counts(y)
-    return max(class_counts.values()) / min(class_counts.values())
+    counts = _class_counts(y)
+    return float(counts.max() / counts.min())
