@@ -27,7 +27,7 @@ is an overall ordinal acceptance score on a 1-9 scale.
 
 This dataset is not catalogued in the UCI Machine Learning Repository.
 It is part of the ESL/ERA/LEV/SWD family of ordinal benchmarks donated
-by Arie Ben-David (Holon Academic Inst. of Technology, Israel — now
+by Arie Ben-David (Holon Academic Inst. of Technology, Israel, now
 Holon Institute of Technology, HIT) and distributed as
 ``datasets-arie_ben_david.tar.gz`` through the WEKA project
 (https://waikato.github.io/weka-wiki/datasets/). The four datasets are
@@ -41,5 +41,5 @@ References
 - Ben-David, A. (1992). "Automatic generation of symbolic multiattribute
   ordinal knowledge-based DSSs: methodology and applications".  Decision
   Sciences, 23(6), 1357-1372.
-- OpenML records: ERA at https://www.openml.org/d/1030; see also ESL
+- OpenML records: ERA at https://www.openml.org/d/1030. See also ESL
   (d/1027), LEV (d/1029), SWD (d/1028).
