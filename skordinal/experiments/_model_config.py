@@ -38,6 +38,7 @@ class ModelConfig:
     Examples
     --------
     >>> from sklearn.linear_model import LogisticRegression
+    >>> from skordinal.experiments import ModelConfig
     >>> cfg = ModelConfig(LogisticRegression())
     >>> cfg.param_grid is None
     True

@@ -53,14 +53,14 @@ print(f"Accuracy: y_near={acc_near:.3f}  y_far={acc_far:.3f}")
 # -----------------------
 # ``mean_absolute_error`` counts the class steps of each error, so a
 # ``y_near`` error costs 1 and a ``y_far`` error costs 2 to 4.
-# ``weighted_kappa`` penalises errors in proportion to their distance.
+# ``weighted_kappa_score`` penalises errors in proportion to their distance.
 # ``accuracy_off1_score`` counts a prediction as correct when it is at
 # most one step away, so every ``y_near`` error still passes.
 
 from skordinal.metrics import (
     accuracy_off1_score,
     mean_absolute_error,
-    weighted_kappa,
+    weighted_kappa_score,
 )
 
 header = f"{'Predictor':10s}  {'Accuracy':>8s}  {'MAE':>6s}  "
@@ -71,7 +71,7 @@ print("-" * len(header))
 for name, yp in [("y_near", y_near), ("y_far", y_far)]:
     acc = accuracy_score(y_true, yp)
     mae = mean_absolute_error(y_true, yp)
-    kap = weighted_kappa(y_true, yp)
+    kap = weighted_kappa_score(y_true, yp)
     off1 = accuracy_off1_score(y_true, yp)
     print(f"{name:10s}  {acc:>8.3f}  {mae:>6.3f}  {kap:>7.3f}  {off1:>8.3f}")
 
@@ -88,13 +88,13 @@ metric_names = ["Accuracy", "MAE", "Kappa", "Off-by-1 acc"]
 values_near = [
     accuracy_score(y_true, y_near),
     mean_absolute_error(y_true, y_near),
-    weighted_kappa(y_true, y_near),
+    weighted_kappa_score(y_true, y_near),
     accuracy_off1_score(y_true, y_near),
 ]
 values_far = [
     accuracy_score(y_true, y_far),
     mean_absolute_error(y_true, y_far),
-    weighted_kappa(y_true, y_far),
+    weighted_kappa_score(y_true, y_far),
     accuracy_off1_score(y_true, y_far),
 ]
 

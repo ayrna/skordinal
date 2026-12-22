@@ -40,7 +40,7 @@ classifier, and evaluates it with two ordinal metrics::
 
    from skordinal.datasets import load_era
    from skordinal.linear_model import POM
-   from skordinal.metrics import mean_absolute_error, weighted_kappa
+   from skordinal.metrics import mean_absolute_error, weighted_kappa_score
 
    X, y = load_era(return_X_y=True)
    X_train, X_test, y_train, y_test = train_test_split(
@@ -52,7 +52,7 @@ classifier, and evaluates it with two ordinal metrics::
    y_pred = clf.predict(X_test)
 
    print(f"MAE:   {mean_absolute_error(y_test, y_pred):.3f}")
-   print(f"Kappa: {weighted_kappa(y_test, y_pred):.3f}")
+   print(f"Kappa: {weighted_kappa_score(y_test, y_pred):.3f}")
 
 Every classifier implements the standard scikit-learn ``fit`` / ``predict``
 interface, so it composes with :class:`~sklearn.pipeline.Pipeline`,
