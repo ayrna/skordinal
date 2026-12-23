@@ -236,7 +236,8 @@ class Experiment:
         )
         fit_inputs = X_train.copy() if scaler is not None else X_train
         if self.model.needs_search:
-            scorer = get_ordinal_scorer(self.tuning_metric)
+            # Score every fold on the training scale: a fold may lack a class
+            scorer = get_ordinal_scorer(self.tuning_metric, labels=np.unique(y_train))
             splitter = StratifiedKFold(
                 n_splits=self.cv, shuffle=True, random_state=self.random_state
             )
