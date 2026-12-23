@@ -2,9 +2,16 @@
 
 import numpy as np
 import pytest
+import scipy.optimize
 from scipy.special import softmax
 from sklearn.exceptions import ConvergenceWarning, NotFittedError
 
+from skordinal.datasets import make_ordinal_classification
+from skordinal.neural_network import (
+    MLPCLMClassifier,
+    MLPSoftmaxClassifier,
+    MLPTriangularClassifier,
+)
 from skordinal.neural_network._base import MLPBaseClassifier
 
 
@@ -193,9 +200,45 @@ def test_optimizer_uses_lbfgs_and_unpacks_result(data, monkeypatch):
         "jac": True,
         "options": {
             "maxiter": 17,
-            "ftol": 1e-5,
+            "ftol": 64 * np.finfo(float).eps,
             "gtol": 1e-5,
         },
     }
     assert clf.n_iter_ == 4
     np.testing.assert_array_equal(clf.weights_, np.ones_like(clf.weights_))
+
+
+@pytest.mark.parametrize(
+    "estimator_class",
+    [MLPSoftmaxClassifier, MLPCLMClassifier, MLPTriangularClassifier],
+)
+def test_tol_controls_the_stopping_point(estimator_class, monkeypatch):
+    """A smaller tol runs more iterations and reaches a gradient below it."""
+    X, y = make_ordinal_classification(
+        n_samples=200,
+        n_features=4,
+        n_classes=4,
+        n_informative=4,
+        noise=0.3,
+        random_state=0,
+    )
+    results = []
+    minimize = scipy.optimize.minimize
+
+    def recording_minimize(*args, **kwargs):
+        results.append(minimize(*args, **kwargs))
+        return results[-1]
+
+    monkeypatch.setattr(
+        "skordinal.neural_network._base.scipy.optimize.minimize", recording_minimize
+    )
+
+    n_iter = []
+    tols = [1e-2, 1e-4, 1e-6]
+    for tol in tols:
+        clf = estimator_class(max_iter=5000, tol=tol, random_state=0).fit(X, y)
+        n_iter.append(clf.n_iter_)
+        assert results[-1].success
+        assert np.abs(results[-1].jac).max() <= tol
+
+    assert n_iter == sorted(set(n_iter))

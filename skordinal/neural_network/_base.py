@@ -167,7 +167,7 @@ class MLPBaseClassifier(ClassifierMixin, BaseEstimator, ABC):
             jac=True,
             options={
                 "maxiter": self.max_iter,
-                "ftol": 1e-5,
+                "ftol": 64 * np.finfo(float).eps,
                 "gtol": self.tol,
             },
         )
