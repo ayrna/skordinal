@@ -1,12 +1,18 @@
 """Tests for the mathematical utilities."""
 
+from fractions import Fraction
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 from numpy.testing import assert_allclose, assert_array_equal
 from scipy.optimize import isotonic_regression
 from sklearn._loss.tests.test_loss import numerical_derivative
 
+from skordinal.utils import extmath
 from skordinal.utils.extmath import (
+    _batched_isotonic_regression,
+    _exact_fma,
     _losses_to_proba,
     _params_to_thresholds,
     _thresholds_grad,
@@ -78,7 +84,7 @@ def test_thresholds_grad_central_differences(n_thresholds):
 @pytest.mark.parametrize("n_thresholds", [1, 2, 4, 9, 30])
 def test_repair_cumproba_matches_scipy(n_thresholds):
     """Every decreasing row comes out as SciPy's isotonic_regression of it exactly."""
-    # Dyadic sums and products are exact, so no tie or fused multiply-add can differ
+    # Values on a grid of 1024ths tie often, so pooling meets equal means
     rng = np.random.RandomState(0)
     cumproba = rng.randint(0, 1025, size=(500, n_thresholds)) / 1024
     expected = np.vstack([isotonic_regression(row).x for row in cumproba])
@@ -92,82 +98,148 @@ def test_repair_cumproba_keeps_tied_plateau():
     assert_array_equal(repair_cumproba([[0.7, 0.7, 0.7, 0.8]]), [[0.7, 0.7, 0.7, 0.8]])
 
 
-@pytest.mark.parametrize("n_cols", [1, 2, 3, 5, 9, 20])
+@pytest.mark.parametrize("n_cols", [1, 2, 3, 5, 9, 20, 64])
 def test_repair_cumproba_matches_isotonic_regression_row_by_row(n_cols):
-    rng = np.random.default_rng(n_cols)
-    raw = np.clip(
-        np.sort(rng.random((300, n_cols)), axis=1)
-        + 0.3 * rng.standard_normal((300, n_cols)),
-        0.0,
-        1.0,
-    )
-    expected = np.array([isotonic_regression(row, increasing=True).x for row in raw])
-    assert_array_equal(repair_cumproba(raw), expected)
+    """Noisy rows come out as SciPy's isotonic_regression of each exactly."""
+    rng = np.random.RandomState(n_cols)
+    noise = 0.3 * rng.standard_normal((1000, n_cols))
+    ordered = np.sort(rng.random_sample((1000, n_cols)), axis=1)
+    cumproba = np.clip(ordered + noise, 0.0, 1.0)
+    expected = np.vstack([isotonic_regression(row).x for row in cumproba])
+
+    assert_array_equal(repair_cumproba(cumproba), expected)
 
 
-def test_repair_cumproba_monotone_rows_are_bit_identical():
-    rng = np.random.default_rng(0)
-    raw = rng.random((200, 5))
-    raw[::2] = np.sort(raw[::2], axis=1)
-    result = repair_cumproba(raw)
-    assert_array_equal(result[::2], raw[::2])
-    assert (np.diff(result, axis=1) >= 0.0).all()
+def test_repair_cumproba_keeps_monotone_rows():
+    """The non-decreasing rows among decreasing ones come back unchanged."""
+    rng = np.random.RandomState(0)
+    cumproba = rng.random_sample((200, 5))
+    cumproba[::2] = np.sort(cumproba[::2], axis=1)
+
+    repaired = repair_cumproba(cumproba)
+
+    assert_array_equal(repaired[::2], cumproba[::2])
+    assert (np.diff(repaired, axis=1) >= 0.0).all()
 
 
-def test_repair_cumproba_processes_rows_in_chunks(monkeypatch):
-    from skordinal.utils import extmath
+def test_repair_cumproba_chunks_match_scipy(monkeypatch):
+    """Rows pooled in chunks of three come out as SciPy's isotonic_regression."""
+    monkeypatch.setattr(extmath, "_REPAIR_CHUNK_ELEMENTS", 12)
+    rng = np.random.RandomState(0)
+    cumproba = rng.random_sample((500, 4))
+    expected = np.vstack([isotonic_regression(row).x for row in cumproba])
 
-    rng = np.random.default_rng(0)
-    raw = rng.random((50, 4))
-    monkeypatch.setattr(extmath, "_batch_pava_matches_scipy", lambda: True)
-    expected = repair_cumproba(raw)
-    batch_sizes = []
-    batch = extmath._batched_isotonic_regression
-
-    def observe_batch(rows):
-        batch_sizes.append(len(rows))
-        return batch(rows)
-
-    monkeypatch.setattr(extmath, "_REPAIR_CHUNK_ELEMENTS", 3 * raw.shape[1])
-    monkeypatch.setattr(extmath, "_batched_isotonic_regression", observe_batch)
-    assert_array_equal(repair_cumproba(raw), expected)
-    assert len(batch_sizes) > 1
-    assert max(batch_sizes) <= 3
+    assert_array_equal(repair_cumproba(cumproba), expected)
 
 
-def test_repair_cumproba_uses_scipy_when_pooling_rounds_differently(monkeypatch):
-    from skordinal.utils import extmath
+def _fused_isotonic_regression(y):
+    """Run SciPy's isotonic regression with its pooled sums rounded once."""
 
-    def alternate_rounding(row):
-        result = isotonic_regression(row)
-        separate = extmath._batched_isotonic_regression(row[np.newaxis, :])[0]
-        result.x = np.nextafter(separate, np.inf)
+    # Round a product and a sum once, as a fused multiply-add
+    def fma(a, b, c):
+        return float(Fraction(a) * Fraction(b) + Fraction(c))
+
+    # Pool as SciPy's pool adjacent violators algorithm does
+    x = [float(value) for value in y]
+    n = len(x)
+    w = [1.0] * n
+    r = [0, 1] + [0] * (n - 1)
+    b, x_prev, w_prev, i = 0, x[0], 1.0, 1
+    while i < n:
+        b, xb, wb = b + 1, x[i], w[i]
+        if x_prev >= xb:
+            b -= 1
+            sb = fma(w_prev, x_prev, wb * xb)
+            wb += w_prev
+            xb = sb / wb
+            while i < n - 1 and xb >= x[i + 1]:
+                i += 1
+                sb, wb = fma(w[i], x[i], sb), wb + w[i]
+                xb = sb / wb
+            while b > 0 and x[b - 1] >= xb:
+                b -= 1
+                sb, wb = fma(w[b], x[b], sb), wb + w[b]
+                xb = sb / wb
+        x[b], w[b], r[b + 1] = xb, wb, i + 1
+        x_prev, w_prev, i = xb, wb, i + 1
+
+    # Spread each block value over its positions
+    fitted = np.empty(n)
+    for k in range(b + 1):
+        fitted[r[k] : r[k + 1]] = x[k]
+    return SimpleNamespace(x=fitted)
+
+
+def test_repair_cumproba_matches_a_fused_scipy(monkeypatch):
+    """Rows come out as a SciPy whose pooled sums fuse multiply and add gives them."""
+    # Draw rows whose fused repair rounds differently from the unfused one
+    rng = np.random.RandomState(0)
+    noise = 0.15 * rng.standard_normal((1000, 9))
+    cumproba = np.clip(np.sort(rng.random_sample((1000, 9)), axis=1) + noise, 0, 1)
+    expected = np.vstack([_fused_isotonic_regression(row).x for row in cumproba])
+    unfused = _batched_isotonic_regression(cumproba, (False, False))
+    assert not np.array_equal(expected, unfused)
+
+    # Repair them with the fused SciPy installed
+    monkeypatch.setattr(extmath, "isotonic_regression", _fused_isotonic_regression)
+    extmath._scipy_fused_sums.cache_clear()
+    try:
+        assert extmath._scipy_fused_sums() == (True, True)
+        repaired = repair_cumproba(cumproba)
+    finally:
+        extmath._scipy_fused_sums.cache_clear()
+
+    assert_array_equal(repaired, expected)
+
+
+def test_repair_cumproba_falls_back_on_unknown_rounding(monkeypatch):
+    """Rows go through SciPy one by one when no pooling rounds as it does."""
+
+    # Round SciPy's results one ulp up, as no choice of fused sums does
+    def shifted_isotonic_regression(y):
+        result = isotonic_regression(y)
+        result.x = np.nextafter(result.x, np.inf)
         return result
 
-    matches = extmath._batch_pava_matches_scipy
-    matches.cache_clear()
-    monkeypatch.setattr(extmath, "isotonic_regression", alternate_rounding)
-    raw = np.array([[0.8, 0.4, 0.7], [0.2, 0.4, 0.7]])
+    # Draw enough decreasing rows for the batched pass to be the cheaper
+    rng = np.random.RandomState(0)
+    cumproba = np.sort(rng.random_sample((200, 4)), axis=1)[:, ::-1]
+    expected = np.vstack([shifted_isotonic_regression(row).x for row in cumproba])
+
+    # Repair them with the shifted SciPy installed
+    monkeypatch.setattr(extmath, "isotonic_regression", shifted_isotonic_regression)
+    extmath._scipy_fused_sums.cache_clear()
     try:
-        assert not matches()
-        expected = np.vstack([alternate_rounding(raw[0]).x, raw[1]])
-        assert_array_equal(repair_cumproba(raw), expected)
+        assert extmath._scipy_fused_sums() is None
+        repaired = repair_cumproba(cumproba)
     finally:
-        matches.cache_clear()
+        extmath._scipy_fused_sums.cache_clear()
+
+    assert_array_equal(repaired, expected)
 
 
-def test_repair_cumproba_wide_rows_use_scalar_pava(monkeypatch):
-    from skordinal.utils import extmath
+def test_batched_isotonic_regression_fuses_pooled_sums():
+    """Fused pooling of tying 1024ths gives a fused SciPy's results exactly."""
+    rng = np.random.RandomState(0)
+    values = rng.randint(0, 1025, size=(500, 30)) / 1024
+    expected = np.vstack([_fused_isotonic_regression(row).x for row in values])
 
-    def unexpected_batch(rows):
-        pytest.fail("Wide rows should use the scalar PAVA")
+    assert_array_equal(_batched_isotonic_regression(values, (True, True)), expected)
 
-    monkeypatch.setattr(extmath, "_batched_isotonic_regression", unexpected_batch)
-    rng = np.random.default_rng(0)
-    raw = rng.random((3, extmath._REPAIR_MAX_BATCH_COLUMNS + 1))
-    raw[0] = np.sort(raw[0])
-    expected = np.vstack([raw[0], *(isotonic_regression(row).x for row in raw[1:])])
-    assert_array_equal(repair_cumproba(raw), expected)
+
+def test_exact_fma_rounds_once():
+    """The emulated fused multiply-add rounds the exact value of a * b + c."""
+    # Draw random operands and two whose sum of errors must round to odd
+    rng = np.random.RandomState(0)
+    a = np.append(rng.randint(1, 1000, size=20000), [5, 3])
+    b = np.append(
+        rng.randint(1, 2**20, size=20000) / rng.randint(1, 64, size=20000),
+        [0.2 * 2.0**-52, 2.0**-52 / 3],
+    )
+    c = np.append(rng.random_sample(20000) * a[:-2], [2.0, 2.0 + 2.0**-51])
+    exact = [Fraction(int(x)) * Fraction(y) + Fraction(z) for x, y, z in zip(a, b, c)]
+
+    assert_array_equal(_exact_fma(a, b, c), [float(value) for value in exact])
 
 
 @pytest.mark.parametrize(

@@ -98,6 +98,17 @@ def test_get_data_home_resolution(
     assert isinstance(result, str)
 
 
+def test_get_data_home_tilde_without_user(tmp_path, monkeypatch):
+    """A leading ~ that names no user is kept, as in scikit-learn."""
+    # Keep Windows from guessing the home folder of a user it does not look up
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "profile"))
+    monkeypatch.setenv("USERNAME", "skordinal")
+    monkeypatch.chdir(tmp_path)
+
+    assert get_data_home("~$skordinal") == "~$skordinal"
+    assert (tmp_path / "~$skordinal").is_dir()
+
+
 def test_clear_data_home_removes_directory(tmp_path):
     """``clear_data_home`` deletes the cache directory."""
     target = tmp_path / "cache"
@@ -114,6 +125,27 @@ def test_get_data_home_empty_env_var_treated_as_unset(tmp_path, monkeypatch):
     result = get_data_home(data_home=None)
     assert Path(result) == tmp_path / "skordinal_data"
     assert Path(result) != Path.cwd()
+
+
+@pytest.mark.parametrize(
+    "func",
+    [
+        pytest.param(get_data_home, id="get_data_home"),
+        pytest.param(clear_data_home, id="clear_data_home"),
+        pytest.param(functools.partial(load_dataset, "ds"), id="load_dataset"),
+        pytest.param(functools.partial(load_partitions, "ds"), id="load_partitions"),
+    ],
+)
+def test_data_home_empty_raises(tmp_path, monkeypatch, func):
+    """An empty data_home raises as in scikit-learn and leaves the cwd untouched."""
+    # Work in a folder holding the dataset that an empty data_home would name
+    monkeypatch.chdir(tmp_path)
+    path = _write_csv(tmp_path, "ds")
+
+    with pytest.raises(FileNotFoundError, match="No such file or directory: ''"):
+        func(data_home="")
+
+    assert path.is_file()
 
 
 def test_load_dataset_named_csv_bunch_contract(named_csv):
@@ -329,11 +361,58 @@ def test_load_dataset_data_home(tmp_path, name):
     assert bunch.data.shape == (_N_SAMPLES, _N_FEATURES)
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param(None, id="absolute"),
+        pytest.param("../ds_out", id="parent"),
+        pytest.param("..", id="parent-name"),
+        pytest.param(
+            "...csv",
+            id="parent-stem",
+            marks=pytest.mark.skipif(
+                Path("...csv").stem != "..", reason="nested folder stays inside"
+            ),
+        ),
+    ],
+)
+def test_load_dataset_name_outside_data_home(tmp_path, name):
+    """A name that leaves data_home raises ValueError instead of reading outside."""
+    # Write the files that each name would reach outside data_home
+    path = _write_csv(tmp_path, "ds_out")
+    _write_csv(tmp_path, "..")
+    data_home = tmp_path / "home"
+    data_home.mkdir()
+    name = path if name is None else name
+
+    with pytest.raises(ValueError, match="'name' must be relative to data_home"):
+        load_dataset(name, data_home=data_home)
+
+
+@pytest.mark.parametrize("name", ["{}/era", "./era"])
+def test_load_dataset_path_not_bundled(tmp_path, monkeypatch, name):
+    """A name with a folder never falls back to the bundled dataset of its stem."""
+    _write_csv(tmp_path, "era")
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(FileNotFoundError, match="Dataset file not found"):
+        load_dataset(name.format(tmp_path))
+
+
 def test_load_dataset_missing_file_raises(tmp_path):
     """``load_dataset`` raises ``FileNotFoundError`` if absent."""
     missing = tmp_path / "no_such_file.csv"
     with pytest.raises(FileNotFoundError, match="Dataset file not found"):
         load_dataset(missing)
+
+
+@pytest.mark.parametrize("load", [load_dataset, load_partitions])
+def test_load_folder_in_place_of_file(tmp_path, load):
+    """A folder named like the CSV file raises FileNotFoundError."""
+    (tmp_path / "ds_dir.csv").mkdir()
+
+    with pytest.raises(FileNotFoundError, match="Dataset file not found"):
+        load("ds_dir", data_home=tmp_path)
 
 
 def test_load_dataset_empty_csv_raises(tmp_path):

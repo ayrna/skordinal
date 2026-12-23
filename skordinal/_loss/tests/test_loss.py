@@ -237,8 +237,12 @@ def test_loss_outputs(loss, problem):
     n, m = len(y), len(thresholds)
     args = (y, f, thresholds)
 
-    # Compute every output
+    # Compute every output, a product of the hessian included
     value, grad, grad_thresholds = loss.loss_gradient(*args, sample_weight)
+    grad_same, grad_thresholds_same, hessp = loss.gradient_hessian_product(
+        *args, sample_weight
+    )
+    product, product_thresholds = hessp(np.ones(n), np.ones(m))
 
     # Check them by whether they have an entry per sample or per threshold
     per_sample = [
@@ -246,25 +250,37 @@ def test_loss_outputs(loss, problem):
         value,
         grad,
         *loss.gradient_hessian(*args, sample_weight),
+        grad_same,
+        product,
     ]
-    per_threshold = [grad_thresholds, loss.fit_intercept_only(y, m + 1, sample_weight)]
+    per_threshold = [
+        grad_thresholds,
+        grad_thresholds_same,
+        product_thresholds,
+        loss.fit_intercept_only(y, m + 1, sample_weight),
+    ]
     assert all(a.shape == (n,) and a.dtype == np.float64 for a in per_sample)
     assert all(a.shape == (m,) and a.dtype == np.float64 for a in per_threshold)
 
 
 def test_loss_methods_agree(loss, shaped_problem):
-    """The methods agree on the loss and on the gradient."""
+    """The methods agree on the loss, on both gradients and on the hessian."""
     y, f, thresholds, sample_weight = shaped_problem
     args = (y, f, thresholds, sample_weight)
 
-    value, grad, _ = loss.loss_gradient(*args)
+    value, grad, grad_thresholds = loss.loss_gradient(*args)
+    grad_same, grad_thresholds_same, hessp = loss.gradient_hessian_product(*args)
 
-    # Compare loss with loss_gradient
+    # Compare loss and gradient_hessian_product with loss_gradient
     assert_array_equal(loss.loss(*args), value)
+    assert_array_equal(grad_same, grad)
+    assert_array_equal(grad_thresholds_same, grad_thresholds)
 
-    # Compare gradient_hessian, which takes one projection, with loss_gradient
+    # Compare gradient_hessian, which takes one projection, with hessp
     if f.ndim == 1:
-        assert_allclose(loss.gradient_hessian(*args)[0], grad)
+        grad_alone, hess = loss.gradient_hessian(*args)
+        assert_allclose(grad_alone, grad)
+        assert_allclose(hess, hessp(np.ones(len(y)), np.zeros(len(thresholds)))[0])
 
 
 def test_sample_weight_multiplies(loss, problem):
@@ -312,23 +328,58 @@ def test_gradients_numerically(loss, shaped_problem):
     assert_allclose(grad_thresholds, numeric_thresholds[0], atol=1e-11, equal_nan=False)
 
 
+def test_hessian_product_numerically(loss, shaped_problem):
+    """hessp matches central differences of both gradients along a direction."""
+    y, f, thresholds, sample_weight = shaped_problem
+    rng = np.random.RandomState(1)
+    v_f = rng.standard_normal(f.shape)
+    v_thresholds = rng.standard_normal(len(thresholds))
+
+    # Multiply the hessian by the direction in projections and thresholds
+    hessp = loss.gradient_hessian_product(y, f, thresholds, sample_weight)[2]
+    product, product_thresholds = hessp(v_f, v_thresholds)
+
+    # Differentiate each gradient along the direction
+    def gradient_at(step, part):
+        """Return output part of loss_gradient after a step along the direction."""
+        moved = (y, f + step * v_f, thresholds + step * v_thresholds, sample_weight)
+        return loss.loss_gradient(*moved)[part]
+
+    numeric = numerical_derivative(partial(gradient_at, part=1), 0.0, eps=1e-3)
+    numeric_thresholds = numerical_derivative(
+        partial(gradient_at, part=2), 0.0, eps=1e-3
+    )
+    # Rounding leaves up to about 2e-12 in the central differences of vanishing terms
+    assert_allclose(product, numeric, atol=1e-11, equal_nan=False)
+    assert_allclose(product_thresholds, numeric_thresholds, atol=1e-11, equal_nan=False)
+
+
 def test_equal_projections_per_threshold(loss, problem):
     """A projection repeated at every threshold gives the outputs of a single one."""
     y, f, thresholds, sample_weight = problem
     m = len(thresholds)
+    rng = np.random.RandomState(1)
+    v_f, v_thresholds = rng.standard_normal(len(y)), rng.standard_normal(m)
     f_wide = np.repeat(f[:, None], m, axis=1)
+    v_wide = np.repeat(v_f[:, None], m, axis=1)
 
-    # Evaluate the loss and its gradients for both shapes
+    # Evaluate the loss, its gradients and a product of the hessian for both shapes
     value, grad, grad_thresholds = loss.loss_gradient(y, f, thresholds, sample_weight)
     value_wide, grad_wide, grad_thresholds_wide = loss.loss_gradient(
         y, f_wide, thresholds, sample_weight
     )
+    hessp = loss.gradient_hessian_product(y, f, thresholds, sample_weight)[2]
+    hessp_wide = loss.gradient_hessian_product(y, f_wide, thresholds, sample_weight)[2]
+    product, product_thresholds = hessp(v_f, v_thresholds)
+    product_wide, product_thresholds_wide = hessp_wide(v_wide, v_thresholds)
 
     # Compare per sample and threshold, a single projection moving every margin
-    assert grad_wide.shape == (len(y), m)
+    assert grad_wide.shape == product_wide.shape == (len(y), m)
     assert_allclose(value_wide, value)
     assert_allclose(grad_thresholds_wide, grad_thresholds)
+    assert_allclose(product_thresholds_wide, product_thresholds)
     assert_allclose(grad_wide.sum(axis=1), grad)
+    assert_allclose(product_wide.sum(axis=1), product)
 
     # Predict the same probabilities from both shapes
     if loss.is_probabilistic:
@@ -348,6 +399,23 @@ def test_threshold_loss_properties(loss_cls, margin):
     assert loss.is_convex and loss.ordered_thresholds
     assert loss.has_hessian == loss.margin.has_hessian
     assert loss.is_probabilistic == loss.margin.is_probabilistic
+
+
+def test_is_convex(loss):
+    """is_convex tells whether every hessian in the margins is positive semidefinite."""
+    rng = np.random.RandomState(0)
+    y = rng.randint(4, size=200).astype(np.intp)
+    f, thresholds = 2.0 * rng.standard_normal((200, 3)), np.zeros(3)
+    if loss.ordered_thresholds:
+        # Ordered margins are the domain of the losses with ordered thresholds
+        f = -np.sort(-f, axis=1)
+
+    # Samples do not interact, so one product gives a column of every Hessian
+    hessp = loss.gradient_hessian_product(y, f, thresholds)[2]
+    columns = [hessp(np.tile(step, (200, 1)), np.zeros(3))[0] for step in np.eye(3)]
+    eigenvalues = np.linalg.eigvalsh(np.stack(columns, axis=2))
+
+    assert (eigenvalues.min() > -1e-10) == loss.is_convex
 
 
 @pytest.mark.parametrize("n_samples, n_classes", [(1, 2), (1, 5), (30, 2), (30, 5)])
@@ -592,7 +660,7 @@ def test_logistic_estimators(estimator_cls, loss_cls, n_classes, weighted):
 @pytest.mark.parametrize("link", LINKS)
 @pytest.mark.parametrize("family", ["cumulative", "sratio", "adjacent"])
 def test_likelihood_loss_mpmath(family, link):
-    """Loss, gradient and hessian match mpmath to 3e-11 or its limit."""
+    """Loss, gradient and hessian, hessp too, match mpmath to 3e-11 or its limit."""
     mp = pytest.importorskip("mpmath")
     loss = get_ordinal_loss("log_loss", family=family, link=link)
     thresholds = np.array([-1.3, 0.4])
@@ -603,6 +671,10 @@ def test_likelihood_loss_mpmath(family, link):
         y_true = np.full(len(f), y, dtype=np.intp)
         value, grad, _ = loss.loss_gradient(y_true, f, thresholds)
         hess = loss.gradient_hessian(y_true, f, thresholds)[1]
+
+        # Take the hessian also as the product with a step of f alone
+        hessp = loss.gradient_hessian_product(y_true, f, thresholds)[2]
+        hess_along_f = hessp(np.ones(len(f)), np.zeros(len(thresholds)))[0]
 
         # Resolve with 350 digits the logarithms of distributions within 1e-304 of 1
         with mp.workdps(350):
@@ -617,6 +689,7 @@ def test_likelihood_loss_mpmath(family, link):
                 (value, value_ref),
                 (grad, grad_ref),
                 (hess, hess_ref),
+                (hess_along_f, hess_ref),
             ]:
                 assert max_relative_error(mp, got, expected) < 3e-11
 

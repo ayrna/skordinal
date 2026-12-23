@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 
 import numpy as np
 
@@ -48,7 +49,7 @@ class BaseLoss(ABC):
 
     has_hessian : bool
         Whether a Newton solver can use the second derivatives of
-        :meth:`gradient_hessian`.
+        :meth:`gradient_hessian` and :meth:`gradient_hessian_product`.
 
     is_probabilistic : bool
         Whether :meth:`predict_cumproba` and :meth:`predict_proba` are defined.
@@ -168,6 +169,55 @@ class BaseLoss(ABC):
 
         hessian : arrays of shape (n_samples,)
             Element-wise hessians.
+        """
+
+    @abstractmethod
+    def gradient_hessian_product(
+        self,
+        y_true: np.ndarray,
+        raw_prediction: np.ndarray,
+        thresholds: np.ndarray,
+        sample_weight: np.ndarray | None = None,
+    ) -> tuple[
+        np.ndarray,
+        np.ndarray,
+        Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]],
+    ]:
+        """Compute gradient and hessp w.r.t. raw_prediction and thresholds.
+
+        The hessian is that of the summed loss in ``raw_prediction`` and
+        ``thresholds`` jointly, which has no form per sample as in
+        :meth:`gradient_hessian`. One evaluation gives the gradients, those of
+        :meth:`loss_gradient`, and the second derivatives that every product
+        reuses.
+
+        Parameters
+        ----------
+        y_true : array of shape (n_samples,)
+            Observed, true target values.
+
+        raw_prediction : array of shape (n_samples,) or (n_samples, n_classes - 1)
+            Raw prediction values (in link space).
+
+        thresholds : array of shape (n_classes - 1,)
+            Thresholds on the projection that separate consecutive classes.
+
+        sample_weight : None or array of shape (n_samples,)
+            Sample weights.
+
+        Returns
+        -------
+        gradient : array of shape (n_samples,) or (n_samples, n_classes - 1)
+            Element-wise gradients.
+
+        threshold_gradient : array of shape (n_classes - 1,)
+            Gradient of the summed loss w.r.t. thresholds.
+
+        hessp : callable
+            Function that takes in the two parts of a vector, ``v_f`` of the
+            shape of ``raw_prediction`` and ``v_thresholds`` of shape
+            (n_classes - 1,), and returns the two parts of its matrix-vector
+            product with hessian, of the same shapes.
         """
 
     @abstractmethod
@@ -320,6 +370,26 @@ def _add_at(out, rows, thresholds, values):
         np.add.at(out, rows, values)
     else:
         np.add.at(out, (rows, thresholds), values)
+
+
+def _separable_hessp(curvature, raw_prediction):
+    """Return the hessp of a loss whose curvature acts on each margin alone."""
+    if raw_prediction.ndim == 1 and np.isfinite(curvature).all():
+        # Expand a finite product, since the margins of a sample share its projection
+        curvature_f, curvature_thresholds = curvature.sum(axis=1), curvature.sum(axis=0)
+
+        def hessp(v_f, v_thresholds):
+            product_f = curvature_f * v_f - curvature @ v_thresholds
+            return product_f, curvature_thresholds * v_thresholds - v_f @ curvature
+
+        return hessp
+
+    def hessp(v_f, v_thresholds):
+        # Multiply the curvature of each term by the change of its margin
+        terms = curvature * _margins(v_f, v_thresholds)
+        return _projection_gradient(terms, v_f), terms.sum(axis=0)
+
+    return hessp
 
 
 class _BaseThresholdLoss(BaseLoss):
@@ -487,6 +557,27 @@ class AllThresholdLoss(_BaseThresholdLoss):
             hess *= sample_weight
         return grad, hess
 
+    def gradient_hessian_product(
+        self,
+        y_true: np.ndarray,
+        raw_prediction: np.ndarray,
+        thresholds: np.ndarray,
+        sample_weight: np.ndarray | None = None,
+    ) -> tuple[
+        np.ndarray,
+        np.ndarray,
+        Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]],
+    ]:
+        # Differentiate the signed margin of every threshold twice
+        s = np.where(y_true[:, None] <= np.arange(len(thresholds)), 1.0, -1.0)
+        dphi, d2phi = self.margin.derivatives(s * _margins(raw_prediction, thresholds))
+        g = s * dphi
+        if sample_weight is not None:
+            g *= sample_weight[:, None]
+            d2phi = d2phi * sample_weight[:, None]
+        hessp = _separable_hessp(d2phi, raw_prediction)
+        return _projection_gradient(g, raw_prediction), g.sum(axis=0), hessp
+
     def _pairs(self, log_masses):
         """Return the log-masses of the classes up to and above each threshold."""
         below = np.logaddexp.accumulate(log_masses)[:-1]
@@ -548,13 +639,9 @@ class ImmediateThresholdLoss(_BaseThresholdLoss):
         if sample_weight is not None:
             loss *= sample_weight
             d_up, d_lo = d_up * sample_weight[i_up], d_lo * sample_weight[i_lo]
-
-        # Send each term to its projection and its threshold
-        gradient = np.zeros_like(raw_prediction)
-        _add_at(gradient, i_up, k_up, -d_up)
-        _add_at(gradient, i_lo, k_lo, d_lo)
-        m = len(thresholds)
-        threshold_gradient = np.bincount(k_up, d_up, m) - np.bincount(k_lo, d_lo, m)
+        gradient, threshold_gradient = self._gradients(
+            raw_prediction, len(thresholds), (i_up, k_up, d_up), (i_lo, k_lo, d_lo)
+        )
         return loss, gradient, threshold_gradient
 
     def gradient_hessian(
@@ -578,6 +665,48 @@ class ImmediateThresholdLoss(_BaseThresholdLoss):
             hess *= sample_weight
         return grad, hess
 
+    def gradient_hessian_product(
+        self,
+        y_true: np.ndarray,
+        raw_prediction: np.ndarray,
+        thresholds: np.ndarray,
+        sample_weight: np.ndarray | None = None,
+    ) -> tuple[
+        np.ndarray,
+        np.ndarray,
+        Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]],
+    ]:
+        # Differentiate the terms above and below each class twice
+        upper, lower = self._adjacent(y_true, raw_prediction, thresholds)
+        (i_up, k_up, z_up), (i_lo, k_lo, z_lo) = upper, lower
+        (d_up, d2_up), (d_lo, d2_lo) = (
+            self.margin.derivatives(z_up),
+            self.margin.derivatives(z_lo),
+        )
+        if sample_weight is not None:
+            d_up, d_lo = d_up * sample_weight[i_up], d_lo * sample_weight[i_lo]
+            d2_up, d2_lo = d2_up * sample_weight[i_up], d2_lo * sample_weight[i_lo]
+        n_thresholds = len(thresholds)
+        gradient, threshold_gradient = self._gradients(
+            raw_prediction, n_thresholds, (i_up, k_up, d_up), (i_lo, k_lo, d_lo)
+        )
+
+        def hessp(v_f, v_thresholds):
+            # Multiply the curvature of each term by the change of its margin
+            t_up = d2_up * (v_thresholds[k_up] - _at(v_f, i_up, k_up))
+            t_lo = d2_lo * (v_thresholds[k_lo] - _at(v_f, i_lo, k_lo))
+
+            # Send each term to its projection and its threshold
+            product_f = np.zeros_like(v_f)
+            _add_at(product_f, i_up, k_up, -t_up)
+            _add_at(product_f, i_lo, k_lo, -t_lo)
+            product_thresholds = np.bincount(k_up, t_up, n_thresholds) + np.bincount(
+                k_lo, t_lo, n_thresholds
+            )
+            return product_f, product_thresholds
+
+        return gradient, threshold_gradient, hessp
+
     def _adjacent(self, y_true, raw_prediction, thresholds):
         """Return rows, thresholds and signed margins of the terms above and below."""
         i_up = np.flatnonzero(y_true < len(thresholds))
@@ -587,6 +716,20 @@ class ImmediateThresholdLoss(_BaseThresholdLoss):
         upper = (i_up, k_up, thresholds[k_up] - f_up)
         lower = (i_lo, k_lo, f_lo - thresholds[k_lo])
         return upper, lower
+
+    def _gradients(self, raw_prediction, n_thresholds, upper, lower):
+        """Return the gradients in the projection and the thresholds from the terms.
+        Each term above or below a class comes as its rows, thresholds and
+        weighted derivatives.
+        """
+        (i_up, k_up, d_up), (i_lo, k_lo, d_lo) = upper, lower
+        gradient = np.zeros_like(raw_prediction)
+        _add_at(gradient, i_up, k_up, -d_up)
+        _add_at(gradient, i_lo, k_lo, d_lo)
+        threshold_gradient = np.bincount(k_up, d_up, n_thresholds) - np.bincount(
+            k_lo, d_lo, n_thresholds
+        )
+        return gradient, threshold_gradient
 
     def _pairs(self, log_masses):
         """Return the log-masses of the two classes adjacent to each threshold."""
@@ -599,9 +742,12 @@ def _log_difference(link, upper, lower, hessian):
     the difference is ``G1 * q`` and the outputs are its logarithm and the rates
     ``F'(upper) / (G1 - G2)`` and ``F'(lower) / (G1 - G2)``, from the rates
     ``r = F' / F`` as ``r1 / q`` and ``r2 * u / q``. With ``hessian`` they are
-    followed by the second derivative of ``-log(G1 - G2)`` along both margins
-    at once, ``(c2 * u - c1) / q + u * ((r1 - r2) / q) ** 2`` with ``c`` the
-    derivative of ``r``, a form that keeps its relative precision. An
+    followed by four second derivatives of ``-log(G1 - G2)``, along both
+    margins at once, in ``upper``, in ``lower`` and in both. With ``c`` the
+    derivative of ``r``, the first is
+    ``(c2 * u - c1) / q + u * ((r1 - r2) / q) ** 2`` and the others
+    ``-c1 / q + u * (r1 / q) ** 2``, ``c2 * u / q + u * (r2 / q) ** 2`` and
+    ``-u * r1 * r2 / q ** 2``, forms that keep their relative precision. An
     infinite margin, the missing threshold of an end class or an overflow, has
     ``F`` of 1 or 0 and vanishing derivatives. Where ``F(lower)`` is 0, also by
     underflow, ``u`` is 0 and so is every term it scales, even where ``r`` or
@@ -630,9 +776,16 @@ def _log_difference(link, upper, lower, hessian):
     curv_1, curv_2 = finite_1 * link.d2logcdf(t_1), finite_2 * link.d2logcdf(t_2)
     curv_2, rate_1 = np.where(lost, 0.0, curv_2), np.where(lost, 0.0, rate_1)
 
-    # sqrt(u) goes inside the square, which would overflow where u is 0
-    spread = np.exp(-0.5 * gap) * (rate_1 - rate_2) / q
-    terms.append((curv_2 * u - curv_1) / q + spread**2)
+    # sqrt(u) goes inside the squares, which would overflow where u is 0
+    root_u = np.exp(-0.5 * gap)
+    spread = root_u * (rate_1 - rate_2) / q
+    scaled_1, scaled_2 = root_u * rate_1 / q, root_u * rate_2 / q
+    terms += [
+        (curv_2 * u - curv_1) / q + spread**2,
+        -curv_1 / q + scaled_1**2,
+        curv_2 * u / q + scaled_2**2,
+        -scaled_1 * scaled_2,
+    ]
     return terms
 
 
@@ -696,19 +849,10 @@ class HalfCumulativeLoss(BaseLoss):
             loss *= sample_weight
             rate_a, rate_b = rate_a * sample_weight, rate_b * sample_weight
 
-        # Send the upper rate to threshold y and the lower one to threshold y - 1
-        m = len(thresholds)
-        has_a, has_b = y_true < m, y_true > 0
-        threshold_gradient = np.bincount(
-            y_true[has_b] - 1, rate_b[has_b], m
-        ) - np.bincount(y_true[has_a], rate_a[has_a], m)
-
-        # Send both rates to the projection, at their thresholds if it has one each
-        if raw_prediction.ndim == 1:
-            return loss, rate_a - rate_b, threshold_gradient
-        gradient = np.zeros_like(raw_prediction)
-        gradient[has_a, y_true[has_a]] = rate_a[has_a]
-        gradient[has_b, y_true[has_b] - 1] = -rate_b[has_b]
+        # Send the rates to the projection and to the thresholds
+        gradient, threshold_gradient = self._gradients(
+            y_true, raw_prediction, len(thresholds), rate_a, rate_b
+        )
         return loss, gradient, threshold_gradient
 
     def gradient_hessian(
@@ -718,7 +862,7 @@ class HalfCumulativeLoss(BaseLoss):
         thresholds: np.ndarray,
         sample_weight: np.ndarray | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
-        _, rate_a, rate_b, hess = self._log_proba_derivatives(
+        _, rate_a, rate_b, hess, *_ = self._log_proba_derivatives(
             y_true, raw_prediction, thresholds, hessian=True
         )
         grad = rate_a - rate_b
@@ -726,6 +870,60 @@ class HalfCumulativeLoss(BaseLoss):
             grad *= sample_weight
             hess *= sample_weight
         return grad, hess
+
+    def gradient_hessian_product(
+        self,
+        y_true: np.ndarray,
+        raw_prediction: np.ndarray,
+        thresholds: np.ndarray,
+        sample_weight: np.ndarray | None = None,
+    ) -> tuple[
+        np.ndarray,
+        np.ndarray,
+        Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]],
+    ]:
+        # Differentiate the log-probability of each class twice in its two margins
+        _, rate_a, rate_b, *hessians = self._log_proba_derivatives(
+            y_true, raw_prediction, thresholds, hessian=True
+        )
+        if sample_weight is not None:
+            rate_a, rate_b = rate_a * sample_weight, rate_b * sample_weight
+            hessians = [hessian * sample_weight for hessian in hessians]
+        hess, hess_aa, hess_bb, hess_ab = hessians
+        n_thresholds = len(thresholds)
+        gradient, threshold_gradient = self._gradients(
+            y_true, raw_prediction, n_thresholds, rate_a, rate_b
+        )
+        has_a, has_b = y_true < n_thresholds, y_true > 0
+        k_a, k_b = y_true[has_a], y_true[has_b] - 1
+
+        # Keep the curvature along f whole where it is finite, since its parts cancel
+        whole = np.isfinite(hess) & np.isfinite(hess_aa) & np.isfinite(hess_ab)
+        all_whole = whole.all()
+        hess_f = np.where(whole, hess, 0.0)
+        hess_a = np.add(hess_aa, hess_ab, out=np.zeros_like(hess), where=whole)
+
+        def hessp(v_f, v_thresholds):
+            # Apply the second derivatives in both margins to how the vector moves them
+            delta_a, delta_b = self._adjacent_margins(y_true, v_f, v_thresholds, 0.0)
+            along_a = hess_aa * delta_a + hess_ab * delta_b
+            along_b = hess_ab * delta_a + hess_bb * delta_b
+
+            # Send the upper margin to the threshold above the class, the lower below
+            product_thresholds = np.bincount(
+                k_a, along_a[has_a], n_thresholds
+            ) + np.bincount(k_b, along_b[has_b], n_thresholds)
+            if v_f.ndim == 1:
+                product_f = hess_f * delta_b + hess_a * (delta_a - delta_b)
+                if not all_whole:
+                    product_f = np.where(whole, product_f, along_a + along_b)
+                return -product_f, product_thresholds
+            product_f = np.zeros_like(v_f)
+            product_f[has_a, k_a] = -along_a[has_a]
+            product_f[has_b, k_b] = -along_b[has_b]
+            return product_f, product_thresholds
+
+        return gradient, threshold_gradient, hessp
 
     def predict_cumproba(
         self, raw_prediction: np.ndarray, thresholds: np.ndarray
@@ -770,24 +968,50 @@ class HalfCumulativeLoss(BaseLoss):
 
     def _log_proba_derivatives(self, y_true, raw_prediction, thresholds, hessian):
         """Return ``log P`` and the rates ``F' / P`` at ``a`` and ``b``.
-        With ``hessian`` the second derivative of the loss in ``f`` follows.
+        With ``hessian`` the second derivatives of the loss in ``f``, in ``a``,
+        in ``b`` and in both margins follow.
         """
-        # Find the margins around each class, infinite beyond the end thresholds
-        padded = np.concatenate([[-np.inf], thresholds, [np.inf]])
-        rows, top = np.arange(len(y_true)), len(thresholds) - 1
-        a = padded[y_true + 1] - _at(raw_prediction, rows, np.minimum(y_true, top))
-        b = padded[y_true] - _at(raw_prediction, rows, np.maximum(y_true - 1, 0))
-
         # Below the median, F(a) - F(b) relative to F(a)
+        a, b = self._adjacent_margins(y_true, raw_prediction, thresholds, np.inf)
         below = b < self.link.link(0.5)
         low, high = np.flatnonzero(below), np.flatnonzero(~below)
-        terms = np.empty((4 if hessian else 3, len(y_true)))
+        terms = np.empty((7 if hessian else 3, len(y_true)))
         terms[:, low] = _log_difference(self.link, a[low], b[low], hessian)
 
         # Above it, the reflected link at -b and -a, which swaps both margins
         swapped = _log_difference(self.link.reflect(), -b[high], -a[high], hessian)
-        terms[:, high] = [swapped[i] for i in (0, 2, 1, 3)[: len(terms)]]
+        terms[:, high] = [swapped[i] for i in (0, 2, 1, 3, 5, 4, 6)[: len(terms)]]
         return terms
+
+    def _adjacent_margins(self, y_true, raw_prediction, thresholds, missing):
+        """Return the margins of the thresholds above and below each class.
+        The threshold that an end class lacks is ``missing`` above and its
+        opposite below.
+        """
+        padded = np.concatenate([[-missing], thresholds, [missing]])
+        upper, lower = padded[y_true + 1], padded[y_true]
+        if raw_prediction.ndim == 1:
+            return upper - raw_prediction, lower - raw_prediction
+        rows, top = np.arange(len(y_true)), len(thresholds) - 1
+        a = upper - raw_prediction[rows, np.minimum(y_true, top)]
+        b = lower - raw_prediction[rows, np.maximum(y_true - 1, 0)]
+        return a, b
+
+    def _gradients(self, y_true, raw_prediction, n_thresholds, rate_a, rate_b):
+        """Return the gradients in the projection and the thresholds from the rates.
+        The weighted rates at both margins give ``dl/da = -F'(a) / P`` at
+        threshold ``y`` and ``dl/db = F'(b) / P`` at threshold ``y - 1``.
+        """
+        has_a, has_b = y_true < n_thresholds, y_true > 0
+        threshold_gradient = np.bincount(
+            y_true[has_b] - 1, rate_b[has_b], n_thresholds
+        ) - np.bincount(y_true[has_a], rate_a[has_a], n_thresholds)
+        if raw_prediction.ndim == 1:
+            return rate_a - rate_b, threshold_gradient
+        gradient = np.zeros_like(raw_prediction)
+        gradient[has_a, y_true[has_a]] = rate_a[has_a]
+        gradient[has_b, y_true[has_b] - 1] = -rate_b[has_b]
+        return gradient, threshold_gradient
 
 
 class HalfSequentialLoss(BaseLoss):
@@ -862,6 +1086,26 @@ class HalfSequentialLoss(BaseLoss):
             grad *= sample_weight
             hess *= sample_weight
         return grad, hess
+
+    def gradient_hessian_product(
+        self,
+        y_true: np.ndarray,
+        raw_prediction: np.ndarray,
+        thresholds: np.ndarray,
+        sample_weight: np.ndarray | None = None,
+    ) -> tuple[
+        np.ndarray,
+        np.ndarray,
+        Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]],
+    ]:
+        # Differentiate each conditional term twice in its margin
+        rate, curvature = self._terms(y_true, raw_prediction, thresholds, (1, 2))
+        g, curvature = -rate, -curvature
+        if sample_weight is not None:
+            g *= sample_weight[:, None]
+            curvature *= sample_weight[:, None]
+        hessp = _separable_hessp(curvature, raw_prediction)
+        return _projection_gradient(g, raw_prediction), g.sum(axis=0), hessp
 
     def predict_cumproba(
         self, raw_prediction: np.ndarray, thresholds: np.ndarray
@@ -1021,6 +1265,32 @@ class HalfAdjacentLoss(BaseLoss):
             grad *= sample_weight
             hess *= sample_weight
         return grad, hess
+
+    def gradient_hessian_product(
+        self,
+        y_true: np.ndarray,
+        raw_prediction: np.ndarray,
+        thresholds: np.ndarray,
+        sample_weight: np.ndarray | None = None,
+    ) -> tuple[
+        np.ndarray,
+        np.ndarray,
+        Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]],
+    ]:
+        # Differentiate the loss twice in the margins of every threshold
+        eta = _margins(raw_prediction, thresholds)
+        _, g, margin_hessp = self._margin_derivatives(y_true, eta, hessian=True)
+        if sample_weight is not None:
+            g *= sample_weight[:, None]
+
+        def hessp(v_f, v_thresholds):
+            # Apply the hessian in the margins to the change of every margin
+            terms = margin_hessp(_margins(v_f, v_thresholds))
+            if sample_weight is not None:
+                terms *= sample_weight[:, None]
+            return _projection_gradient(terms, v_f), terms.sum(axis=0)
+
+        return _projection_gradient(g, raw_prediction), g.sum(axis=0), hessp
 
     def predict_cumproba(
         self, raw_prediction: np.ndarray, thresholds: np.ndarray

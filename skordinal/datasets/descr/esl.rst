@@ -16,7 +16,7 @@ ESL dataset
 :Missing Attribute Values: None
 :Donor: Arie Ben-David, Holon Academic Inst. of Technology, Israel.
 :Original data owner: "Yoav Ganzah, Business Administration School,
-    Tel Aviv Univerity" (verbatim from the WEKA donation header; the
+    Tel Aviv Univerity" (verbatim from the WEKA donation header, while the
     academic publication record uses the spelling "Yoav Ganzach",
     Tel Aviv University).
 
@@ -26,7 +26,7 @@ target is the overall fitness rating issued by an expert.
 
 This dataset is not catalogued in the UCI Machine Learning Repository.
 It is part of the ESL/ERA/LEV/SWD family of ordinal benchmarks donated
-by Arie Ben-David (Holon Academic Inst. of Technology, Israel — now
+by Arie Ben-David (Holon Academic Inst. of Technology, Israel, now
 Holon Institute of Technology, HIT) and distributed as
 ``datasets-arie_ben_david.tar.gz`` through the WEKA project
 (https://waikato.github.io/weka-wiki/datasets/). The four datasets are
@@ -40,5 +40,5 @@ References
 - Ben-David, A. (1992). "Automatic generation of symbolic multiattribute
   ordinal knowledge-based DSSs: methodology and applications".  Decision
   Sciences, 23(6), 1357-1372.
-- OpenML records: ESL at https://www.openml.org/d/1027; see also ERA
+- OpenML records: ESL at https://www.openml.org/d/1027. See also ERA
   (d/1030), LEV (d/1029), SWD (d/1028).

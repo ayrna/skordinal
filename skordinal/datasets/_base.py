@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import errno
 import json
 import os
 import shutil
@@ -144,7 +145,15 @@ def _resolve_csv_path(name, data_home=None):
     """Resolve a dataset name or path to its CSV file path."""
     name_str = str(name)
     if data_home is not None:
+        # Refuse an empty path as get_data_home does, which pathlib reads as the cwd
+        if not os.fspath(data_home):
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), "")
         fname = name_str if name_str.endswith(".csv") else f"{name_str}.csv"
+        # Refuse an absolute name or a parent folder in the flat or nested path
+        if Path(name_str).anchor or ".." in (*Path(name_str).parts, Path(fname).stem):
+            raise ValueError(
+                f"'name' must be relative to data_home and inside it; got {name_str!r}."
+            )
         direct = Path(data_home) / fname
         # Fall back to the nested per-dataset layout the TOC-UCO cache
         # publishes, so its root works directly as a data_home
@@ -152,7 +161,8 @@ def _resolve_csv_path(name, data_home=None):
         if not direct.is_file() and nested.is_file():
             return nested, None
         return direct, None
-    if Path(name_str).is_file():
+    # Fall back to the bundled datasets only for a name without a folder
+    if Path(name_str).is_file() or os.path.dirname(name_str):
         return Path(name_str), None
     return _bundled_csv_path(name_str.removesuffix(".csv")), DATA_MODULE
 
@@ -364,7 +374,10 @@ def get_data_home(data_home=None) -> str:
     if data_home is None:
         # Empty SKORDINAL_DATA would otherwise resolve to the cwd
         data_home = os.environ.get("SKORDINAL_DATA") or (Path.home() / "skordinal_data")
-    data_home = Path(data_home).expanduser()
+    elif not os.fspath(data_home):
+        # Refuse an empty path as scikit-learn does, which pathlib reads as the cwd
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), "")
+    data_home = Path(os.path.expanduser(data_home))
     data_home.mkdir(parents=True, exist_ok=True)
     return str(data_home)
 
@@ -394,7 +407,7 @@ def _bunch_from_csv(
     path, data_module, *, caller_name, feature_names=None, return_X_y, as_frame
 ):
     """Build the loader return value from a resolved CSV path."""
-    if not path.exists():
+    if not path.is_file():
         raise FileNotFoundError(f"Dataset file not found: {path}")
     data, target, csv_feature_names, header_class_names = _read_csv_any(path)
     # A caller-supplied list overrides the generated x0..xd-1 names, since
@@ -469,7 +482,8 @@ def load_dataset(name, *, data_home=None, return_X_y=False, as_frame=False):
        falling back to the nested ``<data_home>/<name>/<name>.csv`` layout
        a TOC-UCO cache root publishes.
     2. Otherwise, if ``name`` is an existing file path, open it directly.
-    3. Otherwise, resolve against the bundled data directory.
+    3. Otherwise, if ``name`` has no folder, resolve against the bundled data
+       directory.
 
     Three CSV header styles are accepted automatically:
 
@@ -535,10 +549,11 @@ def load_dataset(name, *, data_home=None, return_X_y=False, as_frame=False):
     Raises
     ------
     FileNotFoundError
-        When the resolved path does not exist.
+        When no file exists at the resolved path.
     ValueError
-        When the CSV is empty, or when the target column does not hold
-        integer class labels.
+        When ``data_home`` is given and ``name`` is an absolute path or leaves
+        it through ``..``, when the CSV is empty, or when the target column
+        does not hold integer class labels.
 
     Examples
     --------
@@ -669,7 +684,8 @@ def load_partitions(
         target column does not hold integer class labels. Stratification
         failures surface here too: a class with a single member, a split
         smaller than the class count, or a ``test_size`` that leaves the
-        train split empty.
+        train split empty. A ``name`` that is an absolute path or leaves
+        ``data_home`` through ``..`` raises it too.
     TypeError
         When ``resamples`` is a bool, or a list of resample ids holds a
         non-integer.
@@ -693,7 +709,7 @@ def load_partitions(
     ...     print(bunch.resample_id, bunch.data_train.shape[0])
     """
     csv_path, _ = _resolve_csv_path(name, data_home)
-    if not csv_path.exists():
+    if not csv_path.is_file():
         raise FileNotFoundError(f"Dataset file not found: {csv_path}")
 
     if isinstance(resamples, bool):

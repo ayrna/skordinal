@@ -18,10 +18,10 @@ Balance Scale dataset
         - R (right)
 :Class Distribution: L=288, B=49, R=288
 :Missing Attribute Values: None
-:Source: R. S. Siegler (1976), modelled in a synthetic dataset donated to
+:Source: R. S. Siegler (1976), modeled in a synthetic dataset donated to
     the UCI Machine Learning Repository by Tim Hume on 22 April 1994.
 
-A synthetic dataset modelling Piaget-style balance-scale experiments.
+A synthetic dataset modeling Piaget-style balance-scale experiments.
 The class is determined by comparing the products of left_weight ×
 left_distance and right_weight × right_distance.  The target is treated
 as an ordinal target in the ordinal-classification literature, following
@@ -34,7 +34,7 @@ References
 ----------
 - Siegler, R. S. (1976). "Three aspects of cognitive development".
   Cognitive Psychology, 8, 481-520.  (No issue number is given in the
-  UCI ARFF header; the volume-only form is standard.)
+  UCI ARFF header, and the volume-only form is standard.)
 - Siegler, R. (1976). Balance Scale [Dataset]. UCI Machine Learning
   Repository. https://doi.org/10.24432/C5488X
 - UCI Machine Learning Repository:
