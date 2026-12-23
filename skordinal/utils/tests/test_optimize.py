@@ -319,6 +319,13 @@ def test_cor_converged_returns_nit_without_warning():
         assert _check_optimize_result("lbfgs", result, 10) == 3
 
 
+def test_check_optimize_result_clips_nit():
+    """An iteration count above max_iter, as L-BFGS-B gives with 0, is clipped."""
+    result = OptimizeResult(nit=1, status=1, message="STOP")
+    with pytest.warns(ConvergenceWarning, match=r"after 0 iteration\(s\)"):
+        assert _check_optimize_result("lbfgs", result, 0) == 0
+
+
 @pytest.mark.parametrize("solver", ["lbfgs", "newton-cg"])
 def test_cor_warning_names_solver_iterations_and_reason(solver):
     """The warning names the solver, its iterations, its status and SciPy's reason."""
