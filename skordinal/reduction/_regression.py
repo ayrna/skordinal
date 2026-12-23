@@ -14,9 +14,9 @@ from sklearn.base import (
 )
 from sklearn.svm import SVR
 from sklearn.utils._param_validation import HasMethods
-from sklearn.utils.validation import check_is_fitted, validate_data
+from sklearn.utils.validation import check_is_fitted
 
-from skordinal.utils.validation import check_ordinal_targets
+from skordinal.utils.validation import _validate_reduction_data, check_ordinal_targets
 
 
 class RegressionClassifier(MetaEstimatorMixin, ClassifierMixin, BaseEstimator):
@@ -99,7 +99,7 @@ class RegressionClassifier(MetaEstimatorMixin, ClassifierMixin, BaseEstimator):
             If the resolved base estimator is not a regressor.
 
         """
-        X, y = validate_data(
+        X, y = _validate_reduction_data(
             self, X, y, accept_sparse=False, ensure_2d=True, dtype=None
         )
 
@@ -142,7 +142,7 @@ class RegressionClassifier(MetaEstimatorMixin, ClassifierMixin, BaseEstimator):
             If the wrapped regressor returns a NaN prediction.
         """
         check_is_fitted(self)
-        X = validate_data(self, X, reset=False, ensure_2d=True, dtype=None)
+        X = _validate_reduction_data(self, X, reset=False, ensure_2d=True, dtype=None)
 
         y_cont = self._project(X)
 
@@ -195,5 +195,5 @@ class RegressionClassifier(MetaEstimatorMixin, ClassifierMixin, BaseEstimator):
             If the wrapped regressor returns a NaN prediction.
         """
         check_is_fitted(self)
-        X = validate_data(self, X, reset=False, ensure_2d=True, dtype=None)
+        X = _validate_reduction_data(self, X, reset=False, ensure_2d=True, dtype=None)
         return self._project(X)
