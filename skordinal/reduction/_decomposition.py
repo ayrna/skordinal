@@ -13,11 +13,11 @@ from sklearn.base import (
 )
 from sklearn.linear_model import LogisticRegression
 from sklearn.utils._param_validation import HasMethods, StrOptions
-from sklearn.utils.validation import check_is_fitted, validate_data
+from sklearn.utils.validation import check_is_fitted
 
 from skordinal.preprocessing import build_coding_matrix
 from skordinal.utils.extmath import _losses_to_proba, cumproba_to_proba
-from skordinal.utils.validation import check_ordinal_targets
+from skordinal.utils.validation import _validate_reduction_data, check_ordinal_targets
 
 
 class OrdinalDecompositionClassifier(
@@ -146,7 +146,7 @@ class OrdinalDecompositionClassifier(
             If parameters are invalid or data has wrong format.
 
         """
-        X, y = validate_data(
+        X, y = _validate_reduction_data(
             self, X, y, accept_sparse=False, ensure_2d=True, dtype=None
         )
 
@@ -200,7 +200,7 @@ class OrdinalDecompositionClassifier(
 
         """
         check_is_fitted(self)
-        X = validate_data(self, X, reset=False, ensure_2d=True, dtype=None)
+        X = _validate_reduction_data(self, X, reset=False, ensure_2d=True, dtype=None)
 
         return self.classes_[np.argmax(self._proba(X), axis=1)]
 
@@ -230,7 +230,7 @@ class OrdinalDecompositionClassifier(
 
         """
         check_is_fitted(self)
-        X = validate_data(self, X, reset=False, ensure_2d=True, dtype=None)
+        X = _validate_reduction_data(self, X, reset=False, ensure_2d=True, dtype=None)
 
         return self._proba(X)
 
