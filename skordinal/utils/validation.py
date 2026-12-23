@@ -285,6 +285,24 @@ def _weight_by_class(
     return sample_weight
 
 
+def _compute_class_sample_weight(
+    class_weight: dict | str | None,
+    classes: NDArray,
+    y_encoded: NDArray[np.intp],
+) -> NDArray[np.float64]:
+    """Compute class weights with a finite positive total over training samples."""
+    weights = _weight_by_class(
+        class_weight, classes, y_encoded, np.ones(y_encoded.shape, dtype=np.float64)
+    )
+    with np.errstate(over="ignore"):
+        total_weight = weights.sum()
+    if not np.isfinite(total_weight) or total_weight <= 0.0:
+        raise ValueError(
+            "Class weights must have a finite positive sum over training samples."
+        )
+    return weights
+
+
 def check_thresholds(thresholds: ArrayLike) -> None:
     """Check that a threshold vector is finite and non-decreasing.
 
