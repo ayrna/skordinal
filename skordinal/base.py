@@ -11,7 +11,7 @@ from sklearn.metrics import mean_absolute_error
 from sklearn.utils.metaestimators import available_if
 from sklearn.utils.validation import check_is_fitted
 
-from skordinal.utils.extmath import proba_to_cumproba
+from skordinal.utils.extmath import proba_to_cumproba, repair_cumproba
 from skordinal.utils.validation import _encode
 
 __all__ = ["OrdinalClassifierMixin"]
@@ -111,18 +111,26 @@ class ThresholdClassifierMixin(OrdinalClassifierMixin):
     """Mixin of the threshold models, which predict from a projection and thresholds.
 
     A class implements ``_project(X)``, which validates X and returns the
-    projection of shape ``(n_samples,)``, and sets ``thresholds_`` in ``fit``.
-    Each sample gets the class whose position is the number of thresholds that
-    its projection exceeds, so a tie goes to the lower class. A class whose
-    ``_get_loss`` returns a loss stores it as ``_loss`` in ``fit``, and the
-    prediction methods use that loss, so a loss parameter changed after ``fit``
-    takes effect at the next ``fit``. When the loss estimates probabilities, it
-    gives ``predict_cumproba`` and ``predict_proba``, whose availability
-    ``_get_loss`` decides before ``fit``, and a loss with ``decision="mode"``
-    makes ``predict`` take the most probable class instead. Without such a
-    loss, a class may write its own ``predict_proba``, which
-    ``predict_cumproba`` accumulates. A projection with NaN, which has no
-    class, raises a ``ValueError`` in every prediction method.
+    projection, and sets ``thresholds_`` in ``fit``. The projection has shape
+    ``(n_samples,)``, or ``(n_samples, n_classes - 1)`` with non-parallel
+    effects. A class whose parameters can give these effects overrides
+    ``_check_projection``, which tells from the fitted model, or from the
+    parameters before ``fit``, whether there is one projection per sample, as
+    ``predict_projection`` needs. Each sample gets the class whose position is
+    the number of thresholds that its projection exceeds, so a tie goes to the
+    lower class. When non-parallel effects cross, the class may have no
+    probability once ``predict_cumproba`` repairs the crossing, but the count
+    keeps the absolute error at most the number of thresholds on the wrong
+    side. A class whose ``_get_loss`` returns a loss stores it as ``_loss`` in
+    ``fit``, and the prediction methods use that loss, so a loss parameter
+    changed after ``fit`` takes effect at the next ``fit``. When the loss
+    estimates probabilities, it gives ``predict_cumproba`` and
+    ``predict_proba``, whose availability ``_get_loss`` decides before
+    ``fit``, and a loss with ``decision="mode"`` makes ``predict`` take the
+    most probable class instead. Without such a loss, a class may write its
+    own ``predict_proba``, which ``predict_cumproba`` accumulates. A
+    projection with NaN, which has no class, raises a ``ValueError`` in every
+    prediction method.
     """
 
     _loss: Any = None
@@ -152,11 +160,14 @@ class ThresholdClassifierMixin(OrdinalClassifierMixin):
             return self.classes_[np.argmax(proba, axis=1)]
 
         # Count the thresholds that each projection exceeds
-        exceeded = projection[:, np.newaxis] > self.thresholds_
+        exceeded = projection.reshape(len(projection), -1) > self.thresholds_
         return self.classes_[exceeded.sum(axis=1)]
 
+    @available_if(lambda self: self._check_projection())
     def predict_projection(self, X: ArrayLike) -> np.ndarray:
         """Predict the scalar projection for X.
+
+        Only available when the parameters give one projection per sample.
 
         Parameters
         ----------
@@ -177,6 +188,10 @@ class ThresholdClassifierMixin(OrdinalClassifierMixin):
 
         Only available if the classifier has ``predict_proba``.
 
+        With one projection per threshold, the rows that decrease are made
+        non-decreasing by isotonic regression, as
+        :func:`~skordinal.utils.repair_cumproba` does.
+
         Parameters
         ----------
         X : array-like of shape (n_samples, n_features)
@@ -195,7 +210,13 @@ class ThresholdClassifierMixin(OrdinalClassifierMixin):
         # Take the cumulative probabilities of the loss at the projection
         check_is_fitted(self)
         projection = self._validate_projection(self._project(X))
-        return self._loss.predict_cumproba(projection, self.thresholds_)
+        loss = self._loss
+        cumproba = loss.predict_cumproba(projection, self.thresholds_)
+
+        # Repair the cumulative probabilities that non-parallel effects cross
+        if projection.ndim == 2 and loss.ordered_thresholds:
+            return repair_cumproba(cumproba)
+        return cumproba
 
     @available_if(lambda self: self._check_proba())
     def predict_proba(self, X: ArrayLike) -> np.ndarray:
@@ -230,6 +251,10 @@ class ThresholdClassifierMixin(OrdinalClassifierMixin):
     def _get_loss(self):
         """Return the loss that sets the prediction rule and probabilities, or None."""
         return None
+
+    def _check_projection(self) -> bool:
+        """Return whether the parameters give one projection per sample."""
+        return True
 
     def _check_proba(self) -> bool:
         """Return whether the stored loss, else ``_get_loss``, gives probabilities."""

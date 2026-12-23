@@ -6,7 +6,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 from scipy.special import expit
 from sklearn.base import BaseEstimator
 
-from skordinal._loss import AllThresholdLoss
+from skordinal._loss import AllThresholdLoss, HalfCumulativeLoss
 from skordinal.base import OrdinalClassifierMixin, ThresholdClassifierMixin
 
 
@@ -47,6 +47,14 @@ class _LinearThresholdClassifier(ThresholdClassifierMixin, BaseEstimator):
     def _get_loss(self):
         """Return the loss parameter."""
         return self.loss
+
+
+class _FreeThresholdClassifier(_LinearThresholdClassifier):
+    """Threshold model with a column of coefficients, so a projection, per threshold."""
+
+    def _check_projection(self):
+        """Return False, since a sample has one projection per threshold."""
+        return False
 
 
 class _ProbaThresholdClassifier(_LinearThresholdClassifier):
@@ -153,3 +161,37 @@ def test_threshold_mixin_nan_projection_raises(method):
 
     with pytest.raises(ValueError, match="projection of X contains NaN"):
         getattr(model, method)(np.array([[np.nan], [0.5]]))
+
+
+def test_threshold_mixin_counts_free_projections():
+    """predict counts the thresholds that their own projections exceed."""
+    # Project each sample to its two features, one for each threshold
+    X = np.array([[-1.0, 0.0], [0.5, 1.0], [0.5, 1.5], [-0.5, 1.5]])
+    model = _FreeThresholdClassifier(np.eye(2), [0.0, 1.0]).fit(X, [0, 1, 2, 1])
+
+    # A tie goes to the lower class and the last sample exceeds only the threshold above
+    assert_array_equal(model.predict(X), [0, 1, 2, 1])
+
+
+@pytest.mark.parametrize("loss", [AllThresholdLoss(), HalfCumulativeLoss()])
+def test_threshold_mixin_repairs_crossed_cumproba(loss):
+    """Cumulative probabilities that free projections cross are pooled by their mean."""
+    # Cross the margins of the first sample, 1 and -2, and no others
+    X = np.array([[-1.0, 3.0], [1.0, 0.0], [0.0, 0.0]])
+    model = _FreeThresholdClassifier(np.eye(2), [0.0, 1.0], loss).fit(X, [0, 1, 2])
+    pooled = (expit(1.0) + expit(-2.0)) / 2
+    cumproba = np.array([[pooled, pooled], expit([-1.0, 1.0]), expit([0.0, 1.0])])
+
+    assert_allclose(model.predict_cumproba(X), cumproba)
+    assert_allclose(
+        model.predict_proba(X), np.diff(cumproba, axis=1, prepend=0.0, append=1.0)
+    )
+
+
+def test_threshold_mixin_free_projections_hidden():
+    """predict_projection exists only when there is one projection per sample."""
+    shared = _LinearThresholdClassifier([1.0], [0.0, 1.0])
+    free = _FreeThresholdClassifier(np.ones((1, 2)), [0.0, 1.0])
+
+    assert hasattr(shared, "predict_projection")
+    assert not hasattr(free, "predict_projection")
