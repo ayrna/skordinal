@@ -10,7 +10,19 @@ import pandas as pd
 from numpy.typing import ArrayLike, DTypeLike, NDArray
 from sklearn.utils import check_array
 from sklearn.utils.multiclass import check_classification_targets
-from sklearn.utils.validation import check_non_negative, column_or_1d
+from sklearn.utils.validation import check_non_negative, column_or_1d, validate_data
+
+
+def _validate_reduction_data(
+    estimator: Any, X: ArrayLike, *args: Any, **kwargs: Any
+) -> Any:
+    """Validate inputs while keeping DataFrame columns for the inner estimator."""
+    checked = validate_data(estimator, X, *args, **kwargs)
+    if not isinstance(X, pd.DataFrame):
+        return checked
+    if isinstance(checked, tuple):
+        return X, checked[1]
+    return X
 
 
 def _is_numeric(labels: NDArray) -> bool:

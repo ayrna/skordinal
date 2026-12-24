@@ -19,10 +19,10 @@ from sklearn.base import (
 from sklearn.utils import get_tags
 from sklearn.utils._param_validation import HasMethods, Interval
 from sklearn.utils.extmath import softmax
-from sklearn.utils.validation import check_is_fitted, validate_data
+from sklearn.utils.validation import check_is_fitted
 
 from skordinal.svm import SVOR
-from skordinal.utils.validation import check_ordinal_targets
+from skordinal.utils.validation import _validate_reduction_data, check_ordinal_targets
 
 
 class OPBE(MetaEstimatorMixin, ClassifierMixin, BaseEstimator):
@@ -164,7 +164,7 @@ class OPBE(MetaEstimatorMixin, ClassifierMixin, BaseEstimator):
         self : object
             Fitted estimator.
         """
-        X, y = validate_data(
+        X, y = _validate_reduction_data(
             self, X, y, accept_sparse=True, dtype=None, ensure_all_finite=False
         )
         self.classes_, y_enc = check_ordinal_targets(y)
@@ -236,7 +236,7 @@ class OPBE(MetaEstimatorMixin, ClassifierMixin, BaseEstimator):
 
     def _log_scores(self, X: ArrayLike) -> np.ndarray:
         """Compute the logarithm of the fused score of every class."""
-        X = validate_data(
+        X = _validate_reduction_data(
             self,
             X,
             reset=False,

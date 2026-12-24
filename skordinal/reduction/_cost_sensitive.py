@@ -17,10 +17,10 @@ from sklearn.base import (
 from sklearn.linear_model import LogisticRegression
 from sklearn.utils._param_validation import HasMethods
 from sklearn.utils.metaestimators import available_if
-from sklearn.utils.validation import check_is_fitted, validate_data
+from sklearn.utils.validation import check_is_fitted
 
 from skordinal.utils.extmath import normalize_proba_rows
-from skordinal.utils.validation import check_ordinal_targets
+from skordinal.utils.validation import _validate_reduction_data, check_ordinal_targets
 
 
 def _ordinal_weights(p: int, y_enc: np.ndarray) -> np.ndarray:
@@ -133,7 +133,7 @@ class CostSensitiveClassifier(MetaEstimatorMixin, ClassifierMixin, BaseEstimator
             ``fit`` method does not accept ``sample_weight``.
 
         """
-        X, y = validate_data(
+        X, y = _validate_reduction_data(
             self, X, y, accept_sparse=False, ensure_2d=True, dtype=None
         )
 
@@ -185,7 +185,7 @@ class CostSensitiveClassifier(MetaEstimatorMixin, ClassifierMixin, BaseEstimator
 
         """
         check_is_fitted(self)
-        X = validate_data(self, X, reset=False, ensure_2d=True, dtype=None)
+        X = _validate_reduction_data(self, X, reset=False, ensure_2d=True, dtype=None)
 
         n = X.shape[0]
         K = len(self.estimators_)
@@ -235,7 +235,7 @@ class CostSensitiveClassifier(MetaEstimatorMixin, ClassifierMixin, BaseEstimator
 
         """
         check_is_fitted(self)
-        X = validate_data(self, X, reset=False, ensure_2d=True, dtype=None)
+        X = _validate_reduction_data(self, X, reset=False, ensure_2d=True, dtype=None)
 
         n = X.shape[0]
         K = len(self.estimators_)
