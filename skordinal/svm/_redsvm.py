@@ -20,7 +20,7 @@ class REDSVM(ClassifierMixin, BaseEstimator):
 
     The configuration used is the identity coding matrix, the absolute cost matrix and
     the standard binary soft-margin SVM. This class uses LIBSVM 3.12 with the ordinal
-    regression extension of H.-T. Lin.
+    regression extension of H.-T. Lin. The solver supports at most 127 classes.
 
     Parameters
     ----------
@@ -164,7 +164,13 @@ class REDSVM(ClassifierMixin, BaseEstimator):
 
         """
         X, y = validate_data(self, X, y, dtype=np.float64)
-        self.classes_, y_encoded = check_ordinal_targets(y)
+        classes, y_encoded = check_ordinal_targets(y)
+        # LIBSVM stores the one-based class labels as signed chars.
+        if classes.size > 127:
+            raise ValueError(
+                f"REDSVM supports at most 127 classes, got {classes.size}."
+            )
+        self.classes_ = classes
 
         # Resolve gamma to a scalar before passing it to the C++ backend
         n_features = X.shape[1]
