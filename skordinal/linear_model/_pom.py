@@ -9,7 +9,11 @@ import scipy.special
 from sklearn.base import BaseEstimator, ClassifierMixin, _fit_context
 from sklearn.utils._param_validation import Interval, StrOptions
 from sklearn.utils.class_weight import compute_sample_weight
-from sklearn.utils.validation import check_is_fitted, validate_data
+from sklearn.utils.validation import (
+    check_consistent_length,
+    check_is_fitted,
+    validate_data,
+)
 
 from skordinal.utils.extmath import (
     _params_to_thresholds,
@@ -216,9 +220,10 @@ class POM(ClassifierMixin, BaseEstimator):
         ValueError
             If ``y`` contains fewer than 2 unique classes.
         """
-        X, y = validate_data(self, X, y, dtype=np.float64)
+        X = validate_data(self, X, dtype=np.float64)
         self.classes_, y_enc = check_ordinal_targets(y)
-        sample_weight = compute_sample_weight(self.class_weight, y)
+        check_consistent_length(X, y_enc)
+        sample_weight = compute_sample_weight(self.class_weight, self.classes_[y_enc])
 
         n_samples, n_features = X.shape
         n_classes = len(self.classes_)
