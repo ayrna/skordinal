@@ -106,6 +106,15 @@ def test_redsvm_hyperparameter_type_validation(X, y, param_name, invalid_value):
         classifier.fit(X, y)
 
 
+def test_redsvm_rejects_too_many_classes():
+    """Encoded labels must fit in the solver's signed char."""
+    y = np.tile(np.arange(128), 3)
+    X = y[:, None] / 10
+
+    with pytest.raises(ValueError, match="at most 127 classes.*128"):
+        REDSVM().fit(X, y)
+
+
 def test_redsvm_fit_input_validation(X, y):
     """Test that input data is validated."""
     X_invalid = X[:-1, :-1]
