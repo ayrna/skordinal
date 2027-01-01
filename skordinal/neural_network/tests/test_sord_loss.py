@@ -73,3 +73,51 @@ def test_sord_loss_rejects_invalid_eta():
     """``eta`` must lie in [0, 1]."""
     with pytest.raises(ValueError, match="eta must be a float in"):
         SORDLoss(5, eta=1.1, **{"distance_scale": 1.0})
+
+
+@pytest.mark.parametrize(
+    "proximity, expected",
+    [
+        ("max", 4.234127230691359),
+        ("norm_max", 3.3430927886173536),
+        ("log", 4.062299383882787),
+        ("norm_log", 4.1013025852598375),
+        ("division", 3.9713039769668113),
+        ("norm_division", 4.6641817322023105),
+    ],
+)
+def test_sord_loss_with_proximity_matches_dlordinal(proximity, expected):
+    """The loss equals SORDLoss with prox=True and that ftype in dlordinal 2.7.0."""
+    loss_fn = SORDLoss(
+        5, distance_scale=1.5, proximity=proximity, class_counts=[10, 40, 25, 5, 20]
+    )
+    loss, _ = loss_fn.loss_and_grad(*_problem())
+
+    assert loss == pytest.approx(expected, rel=1e-12)
+    np.testing.assert_allclose(loss_fn.cls_probs.sum(axis=1), 1.0)
+
+
+def test_sord_loss_proximity_brings_rare_neighbors_closer():
+    """A class separated by fewer samples gets more probability."""
+    loss_fn = SORDLoss(3, 1.0, proximity="max", class_counts=[5, 50, 45])
+
+    assert loss_fn.cls_probs[1, 0] > loss_fn.cls_probs[1, 2]
+
+
+def test_sord_loss_rejects_invalid_proximity():
+    """``proximity`` must be one of the known distances."""
+    with pytest.raises(ValueError, match="proximity must be None or one of"):
+        SORDLoss(3, 1.0, proximity="l2", class_counts=[1, 1, 1])
+
+
+def test_sord_loss_proximity_requires_class_counts():
+    """The proximity distances need the class frequencies."""
+    with pytest.raises(ValueError, match="class_counts is required"):
+        SORDLoss(3, 1.0, proximity="max")
+
+
+@pytest.mark.parametrize("counts", [[1, 2], [1, 0, 2], [1, -1, 2], [1, np.nan, 2]])
+def test_sord_loss_rejects_invalid_class_counts(counts):
+    """``class_counts`` must have one positive number per class."""
+    with pytest.raises(ValueError, match="class_counts must have 3 finite positive"):
+        SORDLoss(3, 1.0, proximity="max", class_counts=counts)
