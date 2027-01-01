@@ -58,7 +58,7 @@ jobs:
         python-version: ["311", "312", "313", "314", "315"]
     steps:
       - uses: actions/checkout@v7
-      - uses: pypa/cibuildwheel@v4.3.5
+      - uses: pypa/cibuildwheel@v4.4.0
         env:
           CIBW_BUILD: cp${{ matrix.python-version }}-manylinux_x86_64
           CIBW_SKIP: "*-musllinux_*"
