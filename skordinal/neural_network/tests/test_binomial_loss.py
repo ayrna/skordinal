@@ -1,0 +1,76 @@
+"""Tests for the binomial soft label loss."""
+
+import numpy as np
+import pytest
+from scipy.optimize import check_grad
+
+from skordinal.neural_network._binomial_loss import BinomialLoss
+from skordinal.preprocessing import get_binomial_soft_labels
+
+
+def _problem():
+    """Return the logits and one-hot targets used to get the dlordinal values."""
+    logits = 3.0 * np.sin(np.arange(50)).reshape(10, 5)
+    return logits, np.eye(5)[np.arange(10) % 5]
+
+
+def test_binomial_loss_stores_configuration():
+    """The constructor stores its arguments and the soft label matrix."""
+    params = {}
+    loss_fn = BinomialLoss(5, eta=0.3, **params)
+
+    assert loss_fn.n_classes == 5
+    assert loss_fn.eta == 0.3
+    for name, value in params.items():
+        assert getattr(loss_fn, name) == value
+    np.testing.assert_array_equal(
+        loss_fn.cls_probs, get_binomial_soft_labels(5, **params)
+    )
+
+
+@pytest.mark.parametrize(
+    "params, eta, expected",
+    [
+        ({}, 1.0, 4.116867297522562),
+        ({}, 0.5, 4.43647011263904),
+    ],
+)
+def test_binomial_loss_matches_dlordinal(params, eta, expected):
+    """The loss equals the value of BinomialLoss in dlordinal 2.7.0."""
+    loss, _ = BinomialLoss(5, eta=eta, **params).loss_and_grad(*_problem())
+
+    # dlordinal rounds the soft labels to float32
+    assert loss == pytest.approx(expected, rel=1e-6)
+
+
+@pytest.mark.parametrize("eta", [0.0, 0.4, 1.0])
+def test_binomial_loss_gradient_matches_finite_difference(eta):
+    """The analytic gradient matches finite differences."""
+    logits, Y = _problem()
+    loss_fn = BinomialLoss(5, eta=eta, **{})
+
+    error = check_grad(
+        lambda z: loss_fn.loss_and_grad(z.reshape(logits.shape), Y)[0],
+        lambda z: loss_fn.loss_and_grad(z.reshape(logits.shape), Y)[1].ravel(),
+        logits.ravel(),
+    )
+
+    assert error < 1e-6
+
+
+@pytest.mark.parametrize(
+    "n_classes, params, match",
+    [
+        (1, {}, "n_classes"),
+    ],
+)
+def test_binomial_loss_validates_soft_label_arguments(n_classes, params, match):
+    """Invalid soft label arguments are rejected at construction."""
+    with pytest.raises(ValueError, match=match):
+        BinomialLoss(n_classes, **params)
+
+
+def test_binomial_loss_rejects_invalid_eta():
+    """``eta`` must lie in [0, 1]."""
+    with pytest.raises(ValueError, match="eta must be a float in"):
+        BinomialLoss(5, eta=1.1, **{})
